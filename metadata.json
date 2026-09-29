@@ -1,0 +1,6 @@
+{
+  "name": "Smart CashBook",
+  "description": "Daily cash book, service income, and customer manager for any small business, digital center, or cyber cafe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

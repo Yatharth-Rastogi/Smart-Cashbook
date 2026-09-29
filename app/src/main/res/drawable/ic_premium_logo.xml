@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Premium Rounded Squircle Container -->
+    <path
+        android:pathData="M24,12 L72,12 C78.6,12 84,17.4 84,24 L84,72 C84,78.6 78.6,84 72,84 L24,84 C17.4,84 12,78.6 12,72 L12,24 C12,17.4 17.4,12 24,12 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="12"
+                android:startY="12"
+                android:endX="84"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#1E293B" android:offset="0.0" />
+                <item android:color="#0F172A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle Premium Border -->
+    <path
+        android:pathData="M24,12 L72,12 C78.6,12 84,17.4 84,24 L84,72 C84,78.6 78.6,84 72,84 L24,84 C17.4,84 12,78.6 12,72 L12,24 C12,17.4 17.4,12 24,12 Z"
+        android:strokeWidth="1.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="12"
+                android:startY="12"
+                android:endX="84"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#10B981" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Smart Financial Book / Ledger Left Spine -->
+    <path
+        android:pathData="M26,30 C26,27.8 27.8,26 30,26 L48,26 L48,70 L30,70 C27.8,70 26,68.2 26,66 Z"
+        android:fillColor="#1E3A8A" />
+
+    <!-- Ledger Pages Glow -->
+    <path
+        android:pathData="M48,26 L66,26 C68.2,26 70,27.8 70,30 L70,66 C70,68.2 68.2,70 66,70 L48,70 Z"
+        android:fillColor="#2563EB" />
+
+    <!-- Center Bookmark / Ribbon -->
+    <path
+        android:pathData="M44,24 L52,24 L52,50 L48,46 L44,50 Z"
+        android:fillColor="#38BDF8" />
+
+    <!-- Dynamic Financial Growth Bars (Foreground) -->
+    <!-- Bar 1 -->
+    <path
+        android:pathData="M34,62 L38,62 L38,52 L34,52 Z"
+        android:fillColor="#94A3B8" />
+
+    <!-- Bar 2 -->
+    <path
+        android:pathData="M42,62 L46,62 L46,44 L42,44 Z"
+        android:fillColor="#60A5FA" />
+
+    <!-- Bar 3 -->
+    <path
+        android:pathData="M50,62 L54,62 L54,36 L50,36 Z"
+        android:fillColor="#38BDF8" />
+
+    <!-- Bar 4 (Peak) -->
+    <path
+        android:pathData="M58,62 L62,62 L62,28 L58,28 Z"
+        android:fillColor="#34D399" />
+
+    <!-- Sleek Neon Trend Arrow -->
+    <path
+        android:pathData="M32,56 Q46,46 64,30"
+        android:strokeWidth="3.5"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round" />
+
+    <!-- Arrow Peak -->
+    <path
+        android:pathData="M55,30 L64,30 L64,39"
+        android:strokeWidth="3.5"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

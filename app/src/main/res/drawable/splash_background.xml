@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Solid background color to prevent initial grey/white flash -->
+    <item android:drawable="@color/splash_background" />
+
+    <!-- Centered App Icon shown instantly on startup -->
+    <item
+        android:width="88dp"
+        android:height="88dp"
+        android:gravity="center"
+        android:drawable="@drawable/img_premium_cashbook_logo_1789245672570" />
+</layer-list>
