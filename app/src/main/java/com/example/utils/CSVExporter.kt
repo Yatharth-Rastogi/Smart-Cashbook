@@ -1,6 +1,7 @@
 package com.example.utils
 
 import android.content.Context
+import android.util.Log
 import com.example.data.models.Expense
 import com.example.data.models.Transaction
 import java.io.File
@@ -9,28 +10,30 @@ import java.util.Date
 import java.util.Locale
 
 object CSVExporter {
+    private const val TAG = "CSVExporter"
+
     fun exportExpensesToCSV(context: Context, expenses: List<Expense>, label: String): File? {
         return try {
             val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
             val fileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
-            val fileName = "Cashbook_Entries_${label.replace(" ", "_")}_${fileDateFormat.format(Date())}.csv"
-            
-            val file = File(context.cacheDir, fileName)
+            val safeLabel = SecurityUtils.sanitizeFileName(label.replace(" ", "_"))
+            val fileName = "Cashbook_Entries_${safeLabel}_${fileDateFormat.format(Date())}.csv"
+
+            val file = SecurityUtils.resolveSafeChildFile(context.cacheDir, fileName) ?: return null
             file.bufferedWriter().use { writer ->
                 writer.write("Date,Entry Type,Category / Name,Amount,Payment Mode,Description / Notes\n")
-                
+
                 expenses.forEach { exp ->
                     val dateStr = dateFormat.format(Date(exp.date))
                     val type = if (exp.isIncome) "Income" else "Expense"
-                    val category = escapeCsv(exp.category)
+                    val category = SecurityUtils.sanitizeCsvCell(exp.category)
                     val amountStr = exp.amount.toString()
-                    val payMode = escapeCsv(exp.paymentMode)
-                    val notes = escapeCsv(exp.notes)
-                    
+                    val payMode = SecurityUtils.sanitizeCsvCell(exp.paymentMode)
+                    val notes = SecurityUtils.sanitizeCsvCell(exp.notes)
+
                     writer.write("$dateStr,$type,$category,$amountStr,$payMode,$notes\n")
                 }
 
-                // Append Summary Section
                 val totalSpent = expenses.filter { !it.isIncome }.sumOf { it.amount }
                 val totalIncome = expenses.filter { it.isIncome }.sumOf { it.amount }
 
@@ -46,7 +49,7 @@ object CSVExporter {
             }
             file
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Failed to export expenses CSV", e)
             null
         }
     }
@@ -55,27 +58,27 @@ object CSVExporter {
         return try {
             val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
             val fileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
-            val fileName = "Cashbook_Report_${label.replace(" ", "_")}_${fileDateFormat.format(Date())}.csv"
-            
-            val file = File(context.cacheDir, fileName)
+            val safeLabel = SecurityUtils.sanitizeFileName(label.replace(" ", "_"))
+            val fileName = "Cashbook_Report_${safeLabel}_${fileDateFormat.format(Date())}.csv"
+
+            val file = SecurityUtils.resolveSafeChildFile(context.cacheDir, fileName) ?: return null
             file.bufferedWriter().use { writer ->
                 writer.write("Date,Customer Name,Mobile,Service Name,Amount Charged,Service Cost,Profit,Payment Mode,Notes\n")
-                
+
                 transactions.forEach { tx ->
                     val dateStr = dateFormat.format(Date(tx.date))
-                    val custName = escapeCsv(tx.customerName)
-                    val custMobile = escapeCsv(tx.customerMobile)
-                    val svcName = escapeCsv(tx.serviceName)
+                    val custName = SecurityUtils.sanitizeCsvCell(tx.customerName)
+                    val custMobile = SecurityUtils.sanitizeCsvCell(tx.customerMobile)
+                    val svcName = SecurityUtils.sanitizeCsvCell(tx.serviceName)
                     val amountStr = tx.amountCharged.toString()
                     val costStr = tx.serviceCost.toString()
                     val profitStr = tx.profit.toString()
-                    val payMode = escapeCsv(tx.paymentMode)
-                    val notes = escapeCsv(tx.notes)
-                    
+                    val payMode = SecurityUtils.sanitizeCsvCell(tx.paymentMode)
+                    val notes = SecurityUtils.sanitizeCsvCell(tx.notes)
+
                     writer.write("$dateStr,$custName,$custMobile,$svcName,$amountStr,$costStr,$profitStr,$payMode,$notes\n")
                 }
 
-                // Append Summary Section
                 val totalIncome = transactions.sumOf { it.amountCharged }
                 val totalCost = transactions.sumOf { it.serviceCost }
                 val totalProfit = transactions.sumOf { it.profit }
@@ -93,15 +96,8 @@ object CSVExporter {
             }
             file
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Failed to export transactions CSV", e)
             null
         }
-    }
-
-    private fun escapeCsv(value: String): String {
-        if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
-            return "\"" + value.replace("\"", "\"\"") + "\""
-        }
-        return value
     }
 }

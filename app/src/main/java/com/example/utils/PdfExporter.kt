@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.util.Log
 import com.example.data.models.Expense
 import com.example.data.models.Transaction
 import java.io.File
@@ -19,8 +20,9 @@ object PdfExporter {
         val pdfDocument = PdfDocument()
         val fileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
         val displayDateFormat = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.getDefault())
-        val fileName = "Cashbook_Entries_${label.replace(" ", "_")}_${fileDateFormat.format(Date())}.pdf"
-        val file = File(context.cacheDir, fileName)
+        val safeLabel = SecurityUtils.sanitizeFileName(label.replace(" ", "_"))
+        val fileName = "Cashbook_Entries_${safeLabel}_${fileDateFormat.format(Date())}.pdf"
+        val file = SecurityUtils.resolveSafeChildFile(context.cacheDir, fileName) ?: return null
 
         try {
             val pageWidth = 595
@@ -215,7 +217,7 @@ object PdfExporter {
             }
             return file
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("PdfExporter", "Failed to generate expenses PDF", e)
             return null
         } finally {
             pdfDocument.close()
@@ -226,8 +228,9 @@ object PdfExporter {
         val pdfDocument = PdfDocument()
         val fileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
         val displayDateFormat = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.getDefault())
-        val fileName = "Cashbook_Report_${label.replace(" ", "_")}_${fileDateFormat.format(Date())}.pdf"
-        val file = File(context.cacheDir, fileName)
+        val safeLabel = SecurityUtils.sanitizeFileName(label.replace(" ", "_"))
+        val fileName = "Cashbook_Report_${safeLabel}_${fileDateFormat.format(Date())}.pdf"
+        val file = SecurityUtils.resolveSafeChildFile(context.cacheDir, fileName) ?: return null
 
         try {
             val pageWidth = 595
@@ -440,7 +443,7 @@ object PdfExporter {
             }
             return file
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("PdfExporter", "Failed to generate transactions PDF", e)
             return null
         } finally {
             pdfDocument.close()

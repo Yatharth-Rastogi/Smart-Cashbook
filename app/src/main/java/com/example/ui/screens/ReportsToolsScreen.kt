@@ -41,37 +41,19 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.res.painterResource
+import android.util.Log
 import com.example.R
-import com.example.BuildConfig
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
 import androidx.core.content.FileProvider
-import androidx.lifecycle.viewModelScope
 import com.example.ui.viewmodel.CscViewModel
-import com.example.ui.viewmodel.DateFilterType
-import com.example.utils.CSVExporter
-import com.example.utils.PdfExporter
+import com.example.utils.AuthHelper
+import com.example.utils.SecurityUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
-
-private fun getWebClientId(context: Context): String {
-    val buildConfigKey = try { BuildConfig.GOOGLE_WEB_CLIENT_ID } catch (e: Throwable) { "" }
-    if (buildConfigKey.isNotEmpty() && buildConfigKey != "your_web_client_id_here") {
-        return buildConfigKey
-    }
-    
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId != 0) {
-        val resKey = context.getString(resId)
-        if (resKey.isNotEmpty()) {
-            return resKey
-        }
-    }
-    return ""
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,16 +63,13 @@ fun ReportsToolsScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val transactions by viewModel.transactions.collectAsState()
-    val expenses by viewModel.expenses.collectAsState()
     val focusManager = LocalFocusManager.current
 
-
-    val sharedPrefs = remember { context.getSharedPreferences("csc_prefs", Context.MODE_PRIVATE) }
-    var isPinEnabled by remember { mutableStateOf(sharedPrefs.getBoolean("pin_enabled", false)) }
+    val isPinEnabled by viewModel.isPinEnabled.collectAsState()
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showVerifyDisablePinDialog by remember { mutableStateOf(false) }
     var showLimitSelector by remember { mutableStateOf(false) }
-    var pinAttemptLimit by remember { mutableStateOf(sharedPrefs.getInt("pin_attempt_limit", 5)) }
+    var pinAttemptLimit by remember { mutableStateOf(SecurityUtils.getPinAttemptLimit(context)) }
     var showClearDataConfirmDialog by remember { mutableStateOf(false) }
     var showDeletionCountdownDialog by remember { mutableStateOf(false) }
     var countdownSeconds by remember { mutableStateOf(5) }
@@ -101,48 +80,9 @@ fun ReportsToolsScreen(
     val lastSyncTime by viewModel.lastSyncTime.collectAsState()
 
     var showConfigWarningDialog by remember { mutableStateOf(false) }
+    var isSigningIn by remember { mutableStateOf(false) }
 
-    // Google Sign-In Activity Launcher
-    val googleSignInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-        try {
-            val account = task.getResult(ApiException::class.java)
-            val idToken = account?.idToken
-            val rawDisplayName = account?.displayName ?: "Google User"
-            val displayName = rawDisplayName.take(30)
-            val userEmail = account?.email
-            if (idToken != null) {
-                viewModel.signInWithGoogle(idToken) { success, message ->
-                    if (success) {
-                        val isReturningUser = viewModel.hasLoggedInWithGoogleBefore(userEmail)
-                        viewModel.setDisplayName(displayName)
-                        viewModel.setAuthChoice("google")
-                        viewModel.setLoggedInWithGoogleBefore(userEmail, true)
-                        
-                        val greeting = if (isReturningUser) {
-                            "Welcome back, $displayName!"
-                        } else {
-                            "Welcome, $displayName!"
-                        }
-                        Toast.makeText(context, greeting, Toast.LENGTH_SHORT).show()
-                        viewModel.restoreFromCloud { restoreSuccess, restoreMsg ->
-                            Toast.makeText(context, "Sync Restore check: $restoreMsg", Toast.LENGTH_LONG).show()
-                        }
-                    } else {
-                        Toast.makeText(context, "Google authentication failed: $message", Toast.LENGTH_LONG).show()
-                    }
-                }
-            } else {
-                Toast.makeText(context, "Google sign-in cancelled or returned empty token.", Toast.LENGTH_SHORT).show()
-            }
-        } catch (e: ApiException) {
-            Toast.makeText(context, "Google Sign-In failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // Backup File Restore Selector Launcher
+    // Backup File Restore Selector Launcher with strict 10 MB size guard
     val restoreBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
@@ -150,9 +90,38 @@ fun ReportsToolsScreen(
             coroutineScope.launch {
                 try {
                     val contentResolver = context.contentResolver
-                    val jsonContent = contentResolver.openInputStream(uri)?.use { stream ->
-                        stream.bufferedReader().readText()
+                    val declaredLength = runCatching {
+                        contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                    }.getOrNull() ?: -1L
+                    if (declaredLength > SecurityUtils.MAX_LOCAL_BACKUP_BYTES) {
+                        Toast.makeText(context, "Backup file exceeds 10 MB safety limit.", Toast.LENGTH_LONG).show()
+                        return@launch
                     }
+
+                    val readResult: Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+                        contentResolver.openInputStream(uri)?.use { stream ->
+                            val buffer = ByteArray(8192)
+                            val out = ByteArrayOutputStream()
+                            var total = 0
+                            while (true) {
+                                val read = stream.read(buffer)
+                                if (read == -1) break
+                                total += read
+                                if (total > SecurityUtils.MAX_LOCAL_BACKUP_BYTES) {
+                                    return@use true to null
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                            false to out.toString(Charsets.UTF_8.name())
+                        } ?: (false to null)
+                    }
+
+                    if (readResult.first) {
+                        Toast.makeText(context, "Backup file exceeds 10 MB safety limit.", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+
+                    val jsonContent = readResult.second
                     if (!jsonContent.isNullOrBlank()) {
                         val success = viewModel.restoreBackup(jsonContent)
                         if (success) {
@@ -164,8 +133,8 @@ fun ReportsToolsScreen(
                         Toast.makeText(context, "Selected file is empty.", Toast.LENGTH_LONG).show()
                     }
                 } catch (e: Exception) {
-                    e.printStackTrace()
-                    Toast.makeText(context, "Failed to parse file: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                    Log.e("ReportsToolsScreen", "Failed to parse backup file", e)
+                    Toast.makeText(context, "Failed to read backup file.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -334,9 +303,10 @@ fun ReportsToolsScreen(
                                     )
                                     Button(
                                         onClick = handleSaveCustomName,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                         modifier = Modifier.testTag("save_custom_name_button")
                                     ) {
-                                        Text("Save")
+                                        Text("Save", maxLines = 1)
                                     }
                                 }
                                 
@@ -353,7 +323,10 @@ fun ReportsToolsScreen(
                                             text = "Name must be 30 characters or fewer",
                                             color = MaterialTheme.colorScheme.error,
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp)
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.weight(1f))
@@ -361,6 +334,7 @@ fun ReportsToolsScreen(
                                     Text(
                                         text = "${customNameInput.length}/30",
                                         fontSize = 12.sp,
+                                        maxLines = 1,
                                         color = if (nameExceededLimit || customNameInput.length >= 30) {
                                             MaterialTheme.colorScheme.error
                                         } else {
@@ -378,13 +352,13 @@ fun ReportsToolsScreen(
                                         RoundedCornerShape(8.dp)
                                     )
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(end = 12.dp),
+                                        .padding(end = 4.dp),
                                     verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
@@ -410,6 +384,7 @@ fun ReportsToolsScreen(
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
+                                        .widthIn(max = 155.dp)
                                         .background(
                                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                                             RoundedCornerShape(4.dp)
@@ -483,40 +458,80 @@ fun ReportsToolsScreen(
  
                     Button(
                         onClick = {
-                            val webClientId = getWebClientId(context)
+                            if (isSigningIn) return@Button
+                            val webClientId = AuthHelper.resolveWebClientId(context)
                             if (webClientId.isEmpty()) {
                                 showConfigWarningDialog = true
                             } else {
-                                val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                                    .requestIdToken(webClientId)
-                                    .requestEmail()
-                                    .build()
-                                val googleSignInClient = GoogleSignIn.getClient(context, gso)
-                                // Clear cached accounts so the chooser is always shown
-                                googleSignInClient.signOut().addOnCompleteListener {
-                                    googleSignInLauncher.launch(googleSignInClient.signInIntent)
-                                }
+                                isSigningIn = true
+                                AuthHelper.signInWithGoogle(
+                                    context = context,
+                                    scope = coroutineScope,
+                                    onSignInWithToken = { idToken, displayName, userEmail ->
+                                        val appCtx = context.applicationContext
+                                        viewModel.completeGoogleSignIn(idToken, displayName, userEmail) { success, message, isReturningUser, restoreMsg ->
+                                            isSigningIn = false
+                                            if (success) {
+                                                val greeting = if (isReturningUser) {
+                                                    "Welcome back, $displayName!"
+                                                } else {
+                                                    "Welcome, $displayName!"
+                                                }
+                                                Toast.makeText(appCtx, greeting, Toast.LENGTH_SHORT).show()
+                                                if (!restoreMsg.isNullOrBlank()) {
+                                                    Toast.makeText(appCtx, "Sync Restore check: $restoreMsg", Toast.LENGTH_LONG).show()
+                                                }
+                                            } else {
+                                                Toast.makeText(appCtx, "Google authentication failed: $message", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
+                                    onCancelled = {
+                                        isSigningIn = false
+                                        Toast.makeText(context, "Google sign-in cancelled.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onError = { errorMsg ->
+                                        isSigningIn = false
+                                        if (errorMsg == "UNCONFIGURED") {
+                                            showConfigWarningDialog = true
+                                        } else {
+                                            Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
                             }
                         },
+                        enabled = !isSigningIn,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant
                         ),
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_google_logo),
-                            contentDescription = "Google Logo",
-                            modifier = Modifier.size(18.dp),
-                            tint = Color.Unspecified
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Sign In with Google",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
+                        if (isSigningIn) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Signing In...",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_google_logo),
+                                contentDescription = "Google Logo",
+                                modifier = Modifier.size(18.dp),
+                                tint = Color.Unspecified
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Sign In with Google",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 } else {
                     Column(
@@ -525,19 +540,23 @@ fun ReportsToolsScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Connected Gmail ID",
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = currentUserEmail ?: "Unknown Account",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -545,17 +564,9 @@ fun ReportsToolsScreen(
                             TextButton(
                                 onClick = {
                                     viewModel.signOutFromCloud()
-                                    val webClientId = getWebClientId(context)
-                                    if (webClientId.isNotEmpty()) {
-                                        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                                            .requestIdToken(webClientId)
-                                            .requestEmail()
-                                            .build()
-                                        GoogleSignIn.getClient(context, gso).signOut()
-                                    }
                                 }
                             ) {
-                                Text("Sign Out", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                Text("Sign Out", fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.error)
                             }
                         }
 
@@ -568,14 +579,19 @@ fun ReportsToolsScreen(
                                     RoundedCornerShape(8.dp)
                                 )
                                 .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = "Sync Status: $syncStatus",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
@@ -583,6 +599,8 @@ fun ReportsToolsScreen(
                                         "Last Synced: " + SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
                                     } ?: "Never Synced to Cloud",
                                     fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -611,8 +629,8 @@ fun ReportsToolsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Restore Data from Cloud", fontSize = 12.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Restore Data from Cloud", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -640,43 +658,75 @@ fun ReportsToolsScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Export Backup JSON
-                    OutlinedButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                try {
-                                    val json = viewModel.getBackupJson()
-                                    val sdf = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
-                                    val filename = "SmartCashbook_Backup_${sdf.format(Date())}.json"
-                                    
-                                    val cacheFile = File(context.cacheDir, filename)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stackVertically = maxWidth < 290.dp
+                    val backupContentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+
+                    val exportAction: () -> Unit = {
+                        coroutineScope.launch {
+                            try {
+                                val json = viewModel.getBackupJson()
+                                val sdf = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
+                                val filename = SecurityUtils.sanitizeFileName("SmartCashbook_Backup_${sdf.format(Date())}.json")
+                                val cacheFile = SecurityUtils.resolveSafeChildFile(context.cacheDir, filename)
+                                    ?: throw IllegalStateException("Invalid backup file path")
+                                withContext(Dispatchers.IO) {
                                     cacheFile.writeText(json)
-                                    
-                                    shareFile(context, cacheFile, "application/json")
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                    Toast.makeText(context, "Backup Failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
                                 }
+                                shareFile(context, cacheFile, "application/json")
+                            } catch (e: Exception) {
+                                Log.e("ReportsToolsScreen", "Offline backup failed", e)
+                                Toast.makeText(context, "Backup Failed.", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Backup DB File", fontSize = 12.sp)
+                        }
                     }
 
-                    // Restore Backup File
-                    OutlinedButton(
-                        onClick = {
-                            restoreBackupLauncher.launch("*/*")
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Restore DB File", fontSize = 12.sp)
+                    if (stackVertically) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = exportAction,
+                                contentPadding = backupContentPadding,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Backup DB File", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { restoreBackupLauncher.launch("*/*") },
+                                contentPadding = backupContentPadding,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Restore DB File", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = exportAction,
+                                contentPadding = backupContentPadding,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Backup DB File", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
+                            OutlinedButton(
+                                onClick = { restoreBackupLauncher.launch("*/*") },
+                                contentPadding = backupContentPadding,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Restore DB File", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
@@ -708,6 +758,7 @@ fun ReportsToolsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             color = if (MaterialTheme.colorScheme.background == Color(0xFF090D16)) Color(0xFF0F1420) else Color(0xFFF1F5F9),
@@ -740,6 +791,8 @@ fun ReportsToolsScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
+                                .defaultMinSize(minHeight = 42.dp)
                                 .shadow(
                                     elevation = if (isSelected) 2.dp else 0.dp,
                                     shape = RoundedCornerShape(8.dp),
@@ -747,7 +800,7 @@ fun ReportsToolsScreen(
                                 )
                                 .background(if (isSelected) activeBgColor else Color.Transparent)
                                 .clickable { viewModel.updateAppTheme(themeKey) }
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
@@ -800,13 +853,14 @@ fun ReportsToolsScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (isPinEnabled) "🔒 PIN Lock Is ENABLED" else "🔓 PIN Lock Is DISABLED",
                         fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
                     )
 
                     Switch(
@@ -815,10 +869,7 @@ fun ReportsToolsScreen(
                             if (checked) {
                                 showPinSetupDialog = true
                             } else {
-                                // Disable pin lock directly
-                                sharedPrefs.edit().putBoolean("pin_enabled", false).remove("app_pin").apply()
-                                isPinEnabled = false
-                                Toast.makeText(context, "PIN Security Disabled", Toast.LENGTH_SHORT).show()
+                                showVerifyDisablePinDialog = true
                             }
                         }
                     )
@@ -832,7 +883,7 @@ fun ReportsToolsScreen(
                             .fillMaxWidth()
                             .clickable { showLimitSelector = true }
                             .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -852,10 +903,11 @@ fun ReportsToolsScreen(
                             Text(
                                 text = if (pinAttemptLimit <= 0) "No Limit" else "$pinAttemptLimit Attempts",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
+                                maxLines = 1,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Icon(
                                 Icons.Default.ArrowForward,
                                 contentDescription = null,
@@ -910,16 +962,14 @@ fun ReportsToolsScreen(
         var confirmPinInput by remember { mutableStateOf("") }
 
         val handleEnablePin = {
-            if (pinInput.length == 4 && pinInput == confirmPinInput) {
-                sharedPrefs.edit()
-                    .putBoolean("pin_enabled", true)
-                    .putString("app_pin", pinInput)
-                    .apply()
-                isPinEnabled = true
+            val isFourDigits = pinInput.length == 4 && pinInput.all { it.isDigit() }
+            if (isFourDigits && pinInput == confirmPinInput) {
+                SecurityUtils.setPin(context, pinInput)
+                viewModel.refreshPinEnabledState()
                 showPinSetupDialog = false
                 Toast.makeText(context, "Security PIN Enabled!", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(context, "PINs do not match or are not 4 digits.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "PINs must match and contain 4 digits.", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -932,7 +982,7 @@ fun ReportsToolsScreen(
                     
                     OutlinedTextField(
                         value = pinInput,
-                        onValueChange = { if (it.length <= 4) pinInput = it },
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) pinInput = it },
                         label = { Text("Enter 4-Digit PIN") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
                         keyboardActions = KeyboardActions(onNext = { confirmPinFocusRequester.requestFocus() }),
@@ -946,7 +996,7 @@ fun ReportsToolsScreen(
 
                     OutlinedTextField(
                         value = confirmPinInput,
-                        onValueChange = { if (it.length <= 4) confirmPinInput = it },
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) confirmPinInput = it },
                         label = { Text("Confirm PIN") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
@@ -979,6 +1029,83 @@ fun ReportsToolsScreen(
         )
     }
 
+    // Verify Current PIN Before Disabling App Lock
+    if (showVerifyDisablePinDialog) {
+        var currentPinInput by remember { mutableStateOf("") }
+        var pinErrorMsg by remember { mutableStateOf<String?>(null) }
+
+        val handleConfirmDisable = {
+            val lockoutSecs = SecurityUtils.getLockoutRemainingSeconds(context)
+            if (lockoutSecs > 0) {
+                pinErrorMsg = "Too many attempts. Try again in ${lockoutSecs}s."
+            } else if (SecurityUtils.verifyAppPin(context, currentPinInput)) {
+                SecurityUtils.resetPinFailures(context)
+                SecurityUtils.disablePin(context)
+                viewModel.refreshPinEnabledState()
+                showVerifyDisablePinDialog = false
+                Toast.makeText(context, "PIN Security Disabled", Toast.LENGTH_SHORT).show()
+            } else {
+                val lockSecs = SecurityUtils.recordPinFailure(context)
+                pinErrorMsg = if (lockSecs > 0L) {
+                    "Too many incorrect attempts. Locked for ${lockSecs}s."
+                } else {
+                    "Incorrect PIN."
+                }
+                currentPinInput = ""
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showVerifyDisablePinDialog = false },
+            title = { Text("Confirm Current PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter your current 4-digit PIN to disable App Lock.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = currentPinInput,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all { ch -> ch.isDigit() }) {
+                                currentPinInput = it
+                                pinErrorMsg = null
+                            }
+                        },
+                        label = { Text("Current 4-Digit PIN") },
+                        isError = pinErrorMsg != null,
+                        supportingText = pinErrorMsg?.let { msg -> { Text(msg, color = MaterialTheme.colorScheme.error) } },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            focusManager.clearFocus()
+                            handleConfirmDisable()
+                        }),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp),
+                        textStyle = LocalTextStyle.current.copy(lineHeight = 22.sp),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = handleConfirmDisable,
+                    enabled = currentPinInput.length == 4
+                ) {
+                    Text("Disable Lock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVerifyDisablePinDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     // PIN Attempt Limit Selector Dialog
     if (showLimitSelector) {
         val options = listOf(
@@ -993,7 +1120,7 @@ fun ReportsToolsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Select how many incorrect PIN attempts are allowed before temporarily locking the application for 30 seconds.",
+                        "Select how many incorrect PIN attempts are allowed before applying a temporary exponential lockout.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
@@ -1003,7 +1130,7 @@ fun ReportsToolsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    sharedPrefs.edit().putInt("pin_attempt_limit", limitVal).apply()
+                                    SecurityUtils.setPinAttemptLimit(context, limitVal)
                                     pinAttemptLimit = limitVal
                                     showLimitSelector = false
                                     Toast.makeText(context, "Limit set to ${if (limitVal <= 0) "No Limit" else "$limitVal attempts"}", Toast.LENGTH_SHORT).show()
@@ -1016,7 +1143,7 @@ fun ReportsToolsScreen(
                             RadioButton(
                                 selected = (pinAttemptLimit == limitVal),
                                 onClick = {
-                                    sharedPrefs.edit().putInt("pin_attempt_limit", limitVal).apply()
+                                    SecurityUtils.setPinAttemptLimit(context, limitVal)
                                     pinAttemptLimit = limitVal
                                     showLimitSelector = false
                                     Toast.makeText(context, "Limit set to ${if (limitVal <= 0) "No Limit" else "$limitVal attempts"}", Toast.LENGTH_SHORT).show()
@@ -1079,6 +1206,7 @@ fun ReportsToolsScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .widthIn(max = 560.dp)
                         .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -1086,6 +1214,7 @@ fun ReportsToolsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars)
                             .padding(horizontal = 24.dp, vertical = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
@@ -1101,16 +1230,20 @@ fun ReportsToolsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             IconButton(
-                                onClick = { showDeletionCountdownDialog = false },
-                                modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                                    .size(36.dp)
+                                onClick = { showDeletionCountdownDialog = false }
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Cancel Deletion",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel Deletion",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1220,8 +1353,8 @@ fun shareFile(context: Context, file: File, mimeType: String) {
         }
         context.startActivity(chooser)
     } catch (e: Exception) {
-        e.printStackTrace()
-        Toast.makeText(context, "Unable to share file: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        Log.e("ReportsToolsScreen", "Unable to share file", e)
+        Toast.makeText(context, "Unable to share file.", Toast.LENGTH_LONG).show()
     }
 }
 

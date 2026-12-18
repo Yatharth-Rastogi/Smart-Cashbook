@@ -157,6 +157,7 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
+                .height(IntrinsicSize.Min)
                 .clip(RoundedCornerShape(14.dp))
                 .background(
                     color = if (isDark) Color(0xFF0F1420) else Color(0xFFF1F5F9),
@@ -178,6 +179,8 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
+                        .defaultMinSize(minHeight = 42.dp)
                         .shadow(
                             elevation = if (isSelected) 2.dp else 0.dp,
                             shape = RoundedCornerShape(10.dp),
@@ -185,7 +188,7 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                         )
                         .background(if (isSelected) activeBgColor else Color.Transparent)
                         .clickable { viewModel.reportsSelectedTabIndex.value = index }
-                        .padding(vertical = 9.dp, horizontal = 6.dp),
+                        .padding(vertical = 8.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
@@ -368,16 +371,14 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                 }
 
                 // Export Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (filteredList.isEmpty()) {
-                                Toast.makeText(context, "No transactions to print", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stackExportButtons = maxWidth < 290.dp
+                    val exportBtnPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+
+                    val printPdfAction: () -> Unit = {
+                        if (filteredList.isEmpty()) {
+                            Toast.makeText(context, "No transactions to print", Toast.LENGTH_SHORT).show()
+                        } else {
                             val label = selectedFilter.name
                             val file = PdfExporter.exportToPdf(context, filteredList, label)
                             if (file != null) {
@@ -385,22 +386,13 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                             } else {
                                 Toast.makeText(context, "Failed to generate PDF", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)), // Clean refined Accent Blue
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("PRINT PDF", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            if (filteredList.isEmpty()) {
-                                Toast.makeText(context, "No transactions to export", Toast.LENGTH_SHORT).show()
-                                return@OutlinedButton
-                            }
+                    val exportCsvAction: () -> Unit = {
+                        if (filteredList.isEmpty()) {
+                            Toast.makeText(context, "No transactions to export", Toast.LENGTH_SHORT).show()
+                        } else {
                             val label = selectedFilter.name
                             val file = CSVExporter.exportToCSV(context, filteredList, label)
                             if (file != null) {
@@ -408,15 +400,68 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                             } else {
                                 Toast.makeText(context, "Failed to generate Excel file", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Export Excel", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (stackExportButtons) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = printPdfAction,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = exportBtnPadding,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("PRINT PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = exportCsvAction,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = exportBtnPadding,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export Excel", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = printPdfAction,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = exportBtnPadding,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("PRINT PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
+                            OutlinedButton(
+                                onClick = exportCsvAction,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = exportBtnPadding,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export Excel", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
@@ -426,6 +471,7 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Min)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -474,7 +520,8 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .width(185.dp)
-                    .height(115.dp)
+                    .defaultMinSize(minHeight = 115.dp)
+                    .fillMaxHeight()
             ) {
                 Column(
                     modifier = Modifier
@@ -487,34 +534,42 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF475569),
-                        letterSpacing = 0.5.sp
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFF97316)))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Cash", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                                Text("Cash", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("${String.format(Locale.US, "%.0f", cashPctVal)}%", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                            Text("${String.format(Locale.US, "%.0f", cashPctVal)}%", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF3B82F6)))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Online/Net Banking", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                                Text("Online/Net Banking", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("${String.format(Locale.US, "%.0f", onlinePctVal)}%", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                            Text("${String.format(Locale.US, "%.0f", onlinePctVal)}%", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
 
@@ -813,85 +868,116 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                             Color(0xFF8B5CF6)  // Purple
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            // Donut representation
-                            Box(
-                                modifier = Modifier
-                                    .size(130.dp)
-                                    .padding(8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    var startAngle = -90f
-                                    val total = chartSlices.sumOf { it.second }.toFloat()
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val stackDonutLayout = maxWidth < 330.dp
 
-                                    chartSlices.forEachIndexed { index, (_, value) ->
-                                        val sweep = (value.toFloat() / total) * 360f
-                                        drawArc(
-                                            color = colors[index % colors.size],
-                                            startAngle = startAngle,
-                                            sweepAngle = sweep,
-                                            useCenter = false,
-                                            style = Stroke(width = 30f, cap = StrokeCap.Butt)
-                                        )
-                                        startAngle += sweep
+                            val donutBox: @Composable () -> Unit = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (stackDonutLayout) 124.dp else 120.dp)
+                                        .padding(8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        var startAngle = -90f
+                                        val total = chartSlices.sumOf { it.second }.toFloat()
+
+                                        chartSlices.forEachIndexed { index, (_, value) ->
+                                            val sweep = (value.toFloat() / total) * 360f
+                                            drawArc(
+                                                color = colors[index % colors.size],
+                                                startAngle = startAngle,
+                                                sweepAngle = sweep,
+                                                useCenter = false,
+                                                style = Stroke(width = 28f, cap = StrokeCap.Butt)
+                                            )
+                                            startAngle += sweep
+                                        }
                                     }
-                                }
 
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("INCOME", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = "₹${String.format(Locale.US, "%.0f", turnoverBilling)}",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(horizontal = 18.dp)
+                                    ) {
+                                        Text(
+                                            "INCOME",
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "₹${String.format(Locale.US, "%.0f", turnoverBilling)}",
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
 
-                            // Legends column
-                            Column(
-                                modifier = Modifier.weight(1f).padding(start = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                chartSlices.forEachIndexed { index, (name, value) ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                            val legendsColumn: @Composable (Modifier) -> Unit = { legModifier ->
+                                Column(
+                                    modifier = legModifier,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    chartSlices.forEachIndexed { index, (name, value) ->
                                         Row(
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors[index % colors.size])
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors[index % colors.size])
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = name,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                             Text(
-                                                text = name,
+                                                text = "₹${String.format(Locale.US, "%.0f", value)}",
                                                 fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
-                                        Text(
-                                            text = "₹${String.format(Locale.US, "%.0f", value)}",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(start = 4.dp)
-                                        )
                                     }
+                                }
+                            }
+
+                            if (stackDonutLayout) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    donutBox()
+                                    legendsColumn(Modifier.fillMaxWidth())
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    donutBox()
+                                    legendsColumn(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -965,8 +1051,7 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                             modifier = Modifier
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                .padding(vertical = 10.dp)
-                                .padding(start = 0.dp, end = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("SERVICE NAME", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(150.dp))
@@ -983,8 +1068,7 @@ fun AnalyticsScreen(viewModel: CscViewModel) {
                         serviceAudits.forEachIndexed { index, audit ->
                             Row(
                                 modifier = Modifier
-                                    .padding(vertical = 12.dp)
-                                    .padding(start = 0.dp, end = 8.dp),
+                                    .padding(horizontal = 8.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(audit.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(150.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1051,7 +1135,8 @@ fun MetricCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .width(165.dp)
-            .height(115.dp)
+            .defaultMinSize(minHeight = 115.dp)
+            .fillMaxHeight()
     ) {
         Column(
             modifier = Modifier
@@ -1066,6 +1151,8 @@ fun MetricCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     letterSpacing = 0.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (action != null) {
@@ -1077,6 +1164,8 @@ fun MetricCard(
                     text = value,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = color
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1181,10 +1270,13 @@ fun PremiumBudgetTrackerCard(viewModel: CscViewModel) {
         Column(modifier = Modifier.padding(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -1200,16 +1292,20 @@ fun PremiumBudgetTrackerCard(viewModel: CscViewModel) {
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Monthly Budget Tracker",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Expense monitor",
                             fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -1219,18 +1315,22 @@ fun PremiumBudgetTrackerCard(viewModel: CscViewModel) {
                     onClick = {
                         budgetInput = if (monthlyBudget > 0) monthlyBudget.toInt().toString() else ""
                         showBudgetDialog = true
-                    },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                    }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Set Budget",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Set Budget",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
 
@@ -1326,19 +1426,23 @@ fun PremiumBudgetTrackerCard(viewModel: CscViewModel) {
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "${String.format(Locale.getDefault(), "%.0f", progress * 100)}% of limit consumed",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                             color = if (progress >= 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (progress >= 1f) {
                             Text(
                                 "Overbudget limit!",
                                 fontSize = 10.sp,
+                                maxLines = 1,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -1346,6 +1450,7 @@ fun PremiumBudgetTrackerCard(viewModel: CscViewModel) {
                             Text(
                                 "Within budget limits",
                                 fontSize = 10.sp,
+                                maxLines = 1,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF10B981)
                             )
@@ -1394,6 +1499,7 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
                     .background(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(12.dp)
@@ -1414,10 +1520,12 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
+                            .defaultMinSize(minHeight = 38.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(bg)
                             .clickable { subTabSelection = idx }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -1428,13 +1536,16 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = tc,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = title,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 color = tc
                             )
                         }
@@ -1515,14 +1626,15 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Net Balance",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
@@ -1530,6 +1642,8 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                                     text = (if (isProfit) "+" else "") + "₹${String.format(Locale.getDefault(), "%.0f", netBalance)}",
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = balanceTextColor
                                 )
                             }
@@ -1604,48 +1718,54 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                     val expenseCount = filteredExpenses.filter { !it.isIncome }.size
                     val avg = if (expenseCount > 0) totalSpent / expenseCount else 0.0
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val isNarrow = maxWidth < 310.dp
+                        val valueFont = if (isNarrow) 15.sp else 17.sp
+                        val cardHorizPadding = if (isNarrow) 8.dp else 10.dp
+
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.12f), shape = RoundedCornerShape(12.dp))
-                                .padding(vertical = 10.dp, horizontal = 10.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Total Spent", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("₹${String.format(Locale.getDefault(), "%.0f", totalSpent)}", fontWeight = FontWeight.Black, fontSize = 17.sp, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
-                                .padding(vertical = 10.dp, horizontal = 10.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Avg / Item", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("₹${String.format(Locale.getDefault(), "%.1f", avg)}", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(0.85f)
-                                .fillMaxHeight()
-                                .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
-                                .padding(vertical = 10.dp, horizontal = 10.dp),
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Items", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("${expenseCount}", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.12f), shape = RoundedCornerShape(12.dp))
+                                    .padding(vertical = 10.dp, horizontal = cardHorizPadding),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Total Spent", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("₹${String.format(Locale.getDefault(), "%.0f", totalSpent)}", fontWeight = FontWeight.Black, fontSize = valueFont, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
+                                    .padding(vertical = 10.dp, horizontal = cardHorizPadding),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Avg / Item", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("₹${String.format(Locale.getDefault(), "%.1f", avg)}", fontWeight = FontWeight.Bold, fontSize = valueFont, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .fillMaxHeight()
+                                    .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
+                                    .padding(vertical = 10.dp, horizontal = cardHorizPadding),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Items", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("${expenseCount}", fontWeight = FontWeight.Bold, fontSize = valueFont, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
 
@@ -1718,7 +1838,10 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isOver) "Over budget by ₹${String.format(Locale.getDefault(), "%.0f", totalSpent - monthlyBudget)}!" else "Expenses are within monthly limits.",
-                                fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (isOver) MaterialTheme.colorScheme.error else Color(0xFF10B981)
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f),
+                                color = if (isOver) MaterialTheme.colorScheme.error else Color(0xFF10B981)
                             )
                         }
                     }
@@ -1729,48 +1852,54 @@ fun ExpenseAnalyticsTab(viewModel: CscViewModel, filteredExpenses: List<Expense>
                     val incomeCount = filteredExpenses.filter { it.isIncome }.size
                     val avgIncome = if (incomeCount > 0) totalEarned / incomeCount else 0.0
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val isNarrow = maxWidth < 310.dp
+                        val valueFont = if (isNarrow) 15.sp else 17.sp
+                        val cardHorizPadding = if (isNarrow) 8.dp else 10.dp
+
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(color = Color(0xFF10B981).copy(alpha = 0.12f), shape = RoundedCornerShape(12.dp))
-                                .padding(vertical = 10.dp, horizontal = 10.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Total Income", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("₹${String.format(Locale.getDefault(), "%.0f", totalEarned)}", fontWeight = FontWeight.Black, fontSize = 17.sp, color = Color(0xFF10B981), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
-                                .padding(vertical = 10.dp, horizontal = 10.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Avg / Item", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("₹${String.format(Locale.getDefault(), "%.1f", avgIncome)}", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(0.85f)
-                                .fillMaxHeight()
-                                .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
-                                .padding(vertical = 10.dp, horizontal = 10.dp),
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Items", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("${incomeCount}", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(color = Color(0xFF10B981).copy(alpha = 0.12f), shape = RoundedCornerShape(12.dp))
+                                    .padding(vertical = 10.dp, horizontal = cardHorizPadding),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Total Income", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("₹${String.format(Locale.getDefault(), "%.0f", totalEarned)}", fontWeight = FontWeight.Black, fontSize = valueFont, color = Color(0xFF10B981), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
+                                    .padding(vertical = 10.dp, horizontal = cardHorizPadding),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Avg / Item", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("₹${String.format(Locale.getDefault(), "%.1f", avgIncome)}", fontWeight = FontWeight.Bold, fontSize = valueFont, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .fillMaxHeight()
+                                    .background(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), shape = RoundedCornerShape(12.dp))
+                                    .padding(vertical = 10.dp, horizontal = cardHorizPadding),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Items", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("${incomeCount}", fontWeight = FontWeight.Bold, fontSize = valueFont, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
 
@@ -1867,6 +1996,8 @@ fun DailyEntriesExportCard(viewModel: CscViewModel) {
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            val compactBtnPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
@@ -1884,11 +2015,12 @@ fun DailyEntriesExportCard(viewModel: CscViewModel) {
                             calendar.get(Calendar.DAY_OF_MONTH)
                         ).show()
                     },
+                    contentPadding = compactBtnPadding,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(displayStart, fontSize = 12.sp, maxLines = 1)
+                    Text(displayStart, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
@@ -1907,25 +2039,25 @@ fun DailyEntriesExportCard(viewModel: CscViewModel) {
                             calendar.get(Calendar.DAY_OF_MONTH)
                         ).show()
                     },
+                    contentPadding = compactBtnPadding,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(displayEnd, fontSize = 12.sp, maxLines = 1)
+                    Text(displayEnd, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        val start = startDate ?: 0L
-                        val end = endDate ?: Long.MAX_VALUE
-                        val list = expenses.filter { it.date in start..end }
-                        if (list.isEmpty()) {
-                            Toast.makeText(context, "No entries to export for range.", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-                        
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackActions = maxWidth < 290.dp
+
+                val exportPdfAction: () -> Unit = {
+                    val start = startDate ?: 0L
+                    val end = endDate ?: Long.MAX_VALUE
+                    val list = expenses.filter { it.date in start..end }
+                    if (list.isEmpty()) {
+                        Toast.makeText(context, "No entries to export for range.", Toast.LENGTH_SHORT).show()
+                    } else {
                         val label = if (startDate != null && endDate != null) "CustomRange" else "AllTime"
                         val file = PdfExporter.exportExpensesToPdf(context, list, label)
                         if (file != null) {
@@ -1933,25 +2065,16 @@ fun DailyEntriesExportCard(viewModel: CscViewModel) {
                         } else {
                             Toast.makeText(context, "Failed to generate PDF.", Toast.LENGTH_SHORT).show()
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Export PDF", fontSize = 12.sp)
+                    }
                 }
 
-                Button(
-                    onClick = {
-                        val start = startDate ?: 0L
-                        val end = endDate ?: Long.MAX_VALUE
-                        val list = expenses.filter { it.date in start..end }
-                        if (list.isEmpty()) {
-                            Toast.makeText(context, "No entries to export for range.", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-                        
+                val exportCsvAction: () -> Unit = {
+                    val start = startDate ?: 0L
+                    val end = endDate ?: Long.MAX_VALUE
+                    val list = expenses.filter { it.date in start..end }
+                    if (list.isEmpty()) {
+                        Toast.makeText(context, "No entries to export for range.", Toast.LENGTH_SHORT).show()
+                    } else {
                         val label = if (startDate != null && endDate != null) "CustomRange" else "AllTime"
                         val file = CSVExporter.exportExpensesToCSV(context, list, label)
                         if (file != null) {
@@ -1959,13 +2082,59 @@ fun DailyEntriesExportCard(viewModel: CscViewModel) {
                         } else {
                             Toast.makeText(context, "Failed to generate CSV.", Toast.LENGTH_SHORT).show()
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Export CSV Excel", fontSize = 11.sp)
+                    }
+                }
+
+                if (stackActions) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = exportPdfAction,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            contentPadding = compactBtnPadding,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Export PDF", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = exportCsvAction,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            contentPadding = compactBtnPadding,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Export CSV Excel", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = exportPdfAction,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            contentPadding = compactBtnPadding,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Export PDF", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+
+                        Button(
+                            onClick = exportCsvAction,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            contentPadding = compactBtnPadding,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Export CSV Excel", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }

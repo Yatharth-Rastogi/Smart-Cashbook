@@ -113,6 +113,7 @@ fun TemplatesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .height(IntrinsicSize.Min)
                     .clip(RoundedCornerShape(14.dp))
                     .background(
                         color = if (isDark) Color(0xFF0F1420) else Color(0xFFF1F5F9),
@@ -134,6 +135,8 @@ fun TemplatesScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
+                            .defaultMinSize(minHeight = 42.dp)
                             .shadow(
                                 elevation = if (isSelected) 2.dp else 0.dp,
                                 shape = RoundedCornerShape(10.dp),
@@ -141,7 +144,7 @@ fun TemplatesScreen(
                             )
                             .background(if (isSelected) activeBgColor else Color.Transparent)
                             .clickable { selectedTab = index }
-                            .padding(vertical = 9.dp, horizontal = 6.dp),
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -152,12 +155,12 @@ fun TemplatesScreen(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = if (isSelected) activeContentColor else inactiveContentColor,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = title,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) activeContentColor else inactiveContentColor,
                                 maxLines = 1,
@@ -191,7 +194,7 @@ fun TemplatesScreen(
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 180.dp),
+                            columns = GridCells.Adaptive(minSize = 240.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -222,7 +225,7 @@ fun TemplatesScreen(
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 180.dp),
+                            columns = GridCells.Adaptive(minSize = 240.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -363,52 +366,54 @@ fun ServiceTemplateItem(
             .fillMaxWidth()
             .clickable { onEdit() }
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = template.name,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Charge", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Text("Charge", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     Text("₹${template.defaultCharge.toInt()}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Cost", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Text("Cost", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     Text("₹${template.defaultCost.toInt()}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.error.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Profit", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.SpaceBetween) {
+                    Text("Profit", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     Text("₹${profit.toInt()}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF10B981), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onEdit, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit Template", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit Template", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(28.dp)
-                ) {
+                IconButton(onClick = onDelete) {
                     Icon(
                         Icons.Default.Delete,
                         contentDescription = "Delete Template",
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -445,10 +450,11 @@ fun ExpenseTemplateItem(
                 }
             )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -464,12 +470,10 @@ fun ExpenseTemplateItem(
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                
-                Spacer(modifier = Modifier.width(8.dp))
 
                 Row(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val badgeColor = if (template.isIncome) Color(0xFF10B981) else MaterialTheme.colorScheme.error
@@ -487,8 +491,6 @@ fun ExpenseTemplateItem(
                             .background(badgeBg, RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
-
-                    Spacer(modifier = Modifier.width(4.dp))
 
                     Text(
                         text = template.defaultPaymentMode,
@@ -511,6 +513,7 @@ fun ExpenseTemplateItem(
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -525,10 +528,12 @@ fun ExpenseTemplateItem(
                 text = displayAmount,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = if (template.isIncome && template.defaultAmount != null) Color(0xFF10B981) else if (template.defaultAmount != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -536,19 +541,15 @@ fun ExpenseTemplateItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (template.id != -999) {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Template", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit Template", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(28.dp)
-                    ) {
+                    IconButton(onClick = onDelete) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "Delete Template",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 } else {
@@ -557,6 +558,7 @@ fun ExpenseTemplateItem(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFFB300),
+                        maxLines = 1,
                         modifier = Modifier
                             .background(Color(0xFFFFB300).copy(alpha = 0.12f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -760,6 +762,7 @@ fun ExpenseTemplateEntryDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .background(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                             shape = RoundedCornerShape(12.dp)
@@ -775,6 +778,7 @@ fun ExpenseTemplateEntryDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (!isIncome) activeExpenseBg else Color.Transparent)
                             .then(
@@ -789,7 +793,7 @@ fun ExpenseTemplateEntryDialog(
                                 }
                             )
                             .clickable { isIncome = false }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -799,12 +803,14 @@ fun ExpenseTemplateEntryDialog(
                                 tint = if (!isIncome) activeExpenseContent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 "Expense",
                                 fontWeight = FontWeight.Bold,
                                 color = if (!isIncome) activeExpenseContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -812,6 +818,7 @@ fun ExpenseTemplateEntryDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight()
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isIncome) activeIncomeBg else Color.Transparent)
                             .then(
@@ -826,7 +833,7 @@ fun ExpenseTemplateEntryDialog(
                                 }
                             )
                             .clickable { isIncome = true }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -836,12 +843,14 @@ fun ExpenseTemplateEntryDialog(
                                 tint = if (isIncome) activeIncomeContent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 "Income",
                                 fontWeight = FontWeight.Bold,
                                 color = if (isIncome) activeIncomeContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

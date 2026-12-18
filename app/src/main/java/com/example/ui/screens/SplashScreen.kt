@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -54,7 +56,8 @@ fun SplashScreenView() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF090D16)), // Deep obsidian canvas
+            .background(Color(0xFF090D16)) // Deep obsidian canvas
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
         // Radial ambient illumination behind central logo
@@ -133,6 +136,7 @@ fun SplashScreenView() {
             Text(
                 text = "SMART CASHBOOK",
                 color = Color.White,
+                textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.Black,
                     letterSpacing = 3.sp,
@@ -153,6 +157,9 @@ fun SplashScreenView() {
                 Text(
                     text = "Cloud Powered • Instant Sync",
                     color = Color(0xFF94A3B8),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,
@@ -166,7 +173,7 @@ fun SplashScreenView() {
         PremiumLoader(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 60.dp)
+                .padding(bottom = 48.dp)
                 .alpha(alphaAnim * 0.85f)
         )
     }

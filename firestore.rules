@@ -1,0 +1,60 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedOwnerEmail(email) {
+      return ('email' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             email == request.auth.token.email;
+    }
+
+    function isValidCscUserBackup(data) {
+      return data.keys().hasAll(['email', 'backupJson', 'lastUpdated', 'updatedAt']) &&
+             data.keys().hasOnly(['email', 'backupJson', 'lastUpdated', 'updatedAt']) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+             isVerifiedOwnerEmail(data.email) &&
+             data.backupJson is string && data.backupJson.size() >= 2 && data.backupJson.size() <= 900000 &&
+             data.lastUpdated is int && data.lastUpdated > 0 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /csc_users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidCscUserBackup(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidCscUserBackup(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'backupJson', 'lastUpdated', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}

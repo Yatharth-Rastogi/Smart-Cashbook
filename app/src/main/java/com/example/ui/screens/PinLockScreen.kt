@@ -1,14 +1,13 @@
 package com.example.ui.screens
 
-import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
@@ -20,8 +19,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.utils.SecurityUtils
 import kotlinx.coroutines.delay
 
 @Composable
@@ -29,31 +30,29 @@ fun PinLockScreen(
     onVerified: () -> Unit
 ) {
     val context = LocalContext.current
-    val sharedPrefs = remember { context.getSharedPreferences("csc_prefs", Context.MODE_PRIVATE) }
-    val correctPin = remember { sharedPrefs.getString("app_pin", "0000") ?: "0000" }
-
-    // Read the user-defined limit. Default is 5.
-    val limit = remember { sharedPrefs.getInt("pin_attempt_limit", 5) }
-    var failedAttempts by remember { mutableStateOf(sharedPrefs.getInt("pin_failed_attempts", 0)) }
-    var lockoutUntil by remember { mutableStateOf(sharedPrefs.getLong("pin_lockout_until", 0L)) }
-    var secondsRemaining by remember { mutableStateOf(0L) }
+    val limit = remember { SecurityUtils.getPinAttemptLimit(context) }
+    var failedAttempts by remember { mutableStateOf(SecurityUtils.getFailedPinAttempts(context)) }
+    var secondsRemaining by remember { mutableStateOf(SecurityUtils.getLockoutRemainingSeconds(context)) }
+    var lockoutTrigger by remember { mutableStateOf(0) }
 
     var enteredPin by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
-    // Run active countdown effect
-    LaunchedEffect(lockoutUntil) {
+    // If no valid PIN hash is configured, fail safe rather than falling back to a default PIN
+    LaunchedEffect(Unit) {
+        if (!SecurityUtils.isPinEnabled(context)) {
+            onVerified()
+        }
+    }
+
+    LaunchedEffect(lockoutTrigger) {
         while (true) {
-            val now = System.currentTimeMillis()
-            if (now < lockoutUntil) {
-                secondsRemaining = (lockoutUntil - now) / 1000 + 1
+            val remaining = SecurityUtils.getLockoutRemainingSeconds(context)
+            secondsRemaining = remaining
+            if (remaining > 0) {
                 delay(1000)
             } else {
-                secondsRemaining = 0
-                if (failedAttempts >= limit && limit > 0) {
-                    sharedPrefs.edit().putInt("pin_failed_attempts", 0).apply()
-                    failedAttempts = 0
-                }
+                failedAttempts = SecurityUtils.getFailedPinAttempts(context)
                 break
             }
         }
@@ -63,18 +62,19 @@ fun PinLockScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // App Lock Icon Banner
         val isLockedOut = secondsRemaining > 0
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(68.dp)
                 .clip(CircleShape)
                 .background(
-                    if (isLockedOut || isError) MaterialTheme.colorScheme.errorContainer 
+                    if (isLockedOut || isError) MaterialTheme.colorScheme.errorContainer
                     else MaterialTheme.colorScheme.primaryContainer
                 ),
             contentAlignment = Alignment.Center
@@ -83,16 +83,17 @@ fun PinLockScreen(
                 Icons.Default.Lock,
                 contentDescription = "App Locked",
                 tint = if (isLockedOut || isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(34.dp)
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Text(
             text = "SMART CASHBOOK",
             fontWeight = FontWeight.Bold,
-            fontSize = 22.sp,
+            fontSize = 20.sp,
+            textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onBackground
         )
 
@@ -100,7 +101,7 @@ fun PinLockScreen(
             isLockedOut -> "Too many incorrect attempts!\nTry again in $secondsRemaining seconds"
             isError -> {
                 if (limit > 0) {
-                    val remaining = (limit - failedAttempts).coerceAtLeast(0)
+                    val remaining = (limit - (failedAttempts % limit)).let { if (it == 0 && failedAttempts > 0) limit else it }
                     "Incorrect Security PIN. Try Again!\n($remaining attempts left)"
                 } else {
                     "Incorrect Security PIN. Try Again!"
@@ -118,9 +119,8 @@ fun PinLockScreen(
             modifier = Modifier.padding(top = 8.dp)
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-        // PIN Dot Indicators
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -141,12 +141,13 @@ fun PinLockScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(48.dp))
+        Spacer(modifier = Modifier.height(32.dp))
 
-        // On-Screen Grid Keypad
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.widthIn(max = 280.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 280.dp)
         ) {
             val rows = listOf(
                 listOf("1", "2", "3"),
@@ -158,13 +159,14 @@ fun PinLockScreen(
             rows.forEach { row ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     row.forEach { digit ->
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .aspectRatio(1.2f)
+                                .defaultMinSize(minHeight = 52.dp)
+                                .aspectRatio(1.25f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     when (digit) {
@@ -188,24 +190,20 @@ fun PinLockScreen(
                                                 val nextPin = enteredPin + digit
                                                 enteredPin = nextPin
                                                 if (nextPin.length == 4) {
-                                                    if (nextPin == correctPin) {
-                                                        sharedPrefs.edit()
-                                                            .putInt("pin_failed_attempts", 0)
-                                                            .putLong("pin_lockout_until", 0L)
-                                                            .apply()
+                                                    if (SecurityUtils.verifyAppPin(context, nextPin)) {
+                                                        SecurityUtils.resetPinFailures(context)
                                                         onVerified()
                                                     } else {
-                                                        val newFailed = failedAttempts + 1
-                                                        failedAttempts = newFailed
-                                                        sharedPrefs.edit().putInt("pin_failed_attempts", newFailed).apply()
-                                                        
-                                                        if (limit > 0 && newFailed >= limit) {
-                                                            val lockoutUntilMs = System.currentTimeMillis() + 30 * 1000L
-                                                            lockoutUntil = lockoutUntilMs
-                                                            sharedPrefs.edit().putLong("pin_lockout_until", lockoutUntilMs).apply()
-                                                            Toast.makeText(context, "Lockout active for 30 seconds due to too many incorrect PIN attempts.", Toast.LENGTH_LONG).show()
+                                                        val lockoutSecs = SecurityUtils.recordPinFailure(context)
+                                                        failedAttempts = SecurityUtils.getFailedPinAttempts(context)
+                                                        if (lockoutSecs > 0L) {
+                                                            lockoutTrigger++
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Lockout active for $lockoutSecs seconds due to too many incorrect PIN attempts.",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
                                                         }
-                                                        
                                                         isError = true
                                                         enteredPin = ""
                                                     }
@@ -218,8 +216,10 @@ fun PinLockScreen(
                         ) {
                             Text(
                                 text = digit,
-                                fontSize = if (digit.length > 1) 13.sp else 20.sp,
+                                fontSize = if (digit.length > 1) 12.sp else 20.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 color = when (digit) {
                                     "Clear" -> MaterialTheme.colorScheme.outline.copy(alpha = if (isLockedOut) 0.3f else 1.0f)
                                     "Delete" -> MaterialTheme.colorScheme.error.copy(alpha = if (isLockedOut) 0.3f else 1.0f)

@@ -1,18 +1,13 @@
 package com.example.ui.screens
 
-import android.content.Context
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.ripple.rememberRipple
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,31 +18,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.BuildConfig
 import com.example.R
 import com.example.ui.viewmodel.CscViewModel
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
-
-private fun getWebClientId(context: Context): String {
-    val buildConfigKey = try { BuildConfig.GOOGLE_WEB_CLIENT_ID } catch (e: Throwable) { "" }
-    if (buildConfigKey.isNotEmpty() && buildConfigKey != "your_web_client_id_here") {
-        return buildConfigKey
-    }
-    
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId != 0) {
-        val resKey = context.getString(resId)
-        if (resKey.isNotEmpty()) {
-            return resKey
-        }
-    }
-    return ""
-}
+import com.example.utils.AuthHelper
 
 @Composable
 fun WelcomeScreen(
@@ -55,67 +31,60 @@ fun WelcomeScreen(
     onLoginSuccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var showConfigWarningDialog by remember { mutableStateOf(false) }
     var isSigningIn by remember { mutableStateOf(false) }
 
-    val webClientId = remember { getWebClientId(context) }
+    val webClientId = remember { AuthHelper.resolveWebClientId(context) }
     
-    val googleSignInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-        try {
-            val account = task.getResult(ApiException::class.java)
-            val idToken = account?.idToken
-            val rawDisplayName = account?.displayName ?: "Google User"
-            val displayName = rawDisplayName.take(30)
-            val userEmail = account?.email
-            
-            if (idToken != null) {
-                isSigningIn = true
-                viewModel.signInWithGoogle(idToken) { success, message ->
-                    isSigningIn = false
-                    if (success) {
-                        val isReturningUser = viewModel.hasLoggedInWithGoogleBefore(userEmail)
-                        viewModel.setDisplayName(displayName)
-                        viewModel.setAuthChoice("google")
-                        viewModel.setLoggedInWithGoogleBefore(userEmail, true)
-                        
-                        val greeting = if (isReturningUser) {
-                            "Welcome back, $displayName!"
-                        } else {
-                            "Welcome, $displayName!"
-                        }
-                        Toast.makeText(context, greeting, Toast.LENGTH_SHORT).show()
-                        
-                        // Check for restore check
-                        viewModel.restoreFromCloud { _, _ -> }
-                        onLoginSuccess()
-                    } else {
-                        Toast.makeText(context, "Firebase Sign-In failed: $message", Toast.LENGTH_LONG).show()
-                    }
-                }
-            } else {
-                isSigningIn = false
-                Toast.makeText(context, "Google Sign-In returned empty token.", Toast.LENGTH_SHORT).show()
-            }
-        } catch (e: ApiException) {
+    val appContext = context.applicationContext
+    val completeGoogleSignIn: (String, String, String?) -> Unit = { idToken, displayName, userEmail ->
+        viewModel.completeGoogleSignIn(idToken, displayName, userEmail) { success, message, isReturningUser, _ ->
             isSigningIn = false
-            Toast.makeText(context, "Sign-In cancelled or failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+            if (success) {
+                val greeting = if (isReturningUser) {
+                    "Welcome back, $displayName!"
+                } else {
+                    "Welcome, $displayName!"
+                }
+                Toast.makeText(appContext, greeting, Toast.LENGTH_SHORT).show()
+                onLoginSuccess()
+            } else {
+                Toast.makeText(appContext, "Firebase Sign-In failed: $message", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    LaunchedEffect(webClientId) {
+        if (webClientId.isNotEmpty()) {
+            AuthHelper.attemptSilentAutoSignIn(
+                context = context,
+                scope = coroutineScope,
+                onSignInWithToken = { idToken, displayName, userEmail ->
+                    isSigningIn = true
+                    completeGoogleSignIn(idToken, displayName, userEmail)
+                },
+                onUnavailable = { }
+            )
         }
     }
 
     // High-contrast modern premium dark layout matching screenshot
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF090D16)) // Custom sleek obsidian black/navy base
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter
     ) {
+        val minHeight = maxHeight
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .heightIn(min = minHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -123,7 +92,7 @@ fun WelcomeScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp),
+                    .padding(top = 8.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = Color(0xFF111827) // Dark slate container
@@ -133,7 +102,7 @@ fun WelcomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -152,12 +121,14 @@ fun WelcomeScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Smart Cashbook",
                             color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.5.sp
@@ -179,7 +150,7 @@ fun WelcomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 40.dp),
+                    .padding(vertical = 28.dp),
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
@@ -187,11 +158,11 @@ fun WelcomeScreen(
                     color = Color.White,
                     style = MaterialTheme.typography.displayMedium.copy(
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 42.sp,
+                        fontSize = 38.sp,
                         letterSpacing = (-1).sp
                     )
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "Organize your financial life with ease.",
                     color = Color(0xFF9CA3AF),
@@ -206,8 +177,8 @@ fun WelcomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (isSigningIn) {
@@ -219,14 +190,26 @@ fun WelcomeScreen(
                             if (webClientId.isEmpty()) {
                                 showConfigWarningDialog = true
                             } else {
-                                val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                                    .requestIdToken(webClientId)
-                                    .requestEmail()
-                                    .build()
-                                val googleSignInClient = GoogleSignIn.getClient(context, gso)
-                                googleSignInClient.signOut().addOnCompleteListener {
-                                    googleSignInLauncher.launch(googleSignInClient.signInIntent)
-                                }
+                                isSigningIn = true
+                                AuthHelper.signInWithGoogle(
+                                    context = context,
+                                    scope = coroutineScope,
+                                    onSignInWithToken = { idToken, displayName, userEmail ->
+                                        completeGoogleSignIn(idToken, displayName, userEmail)
+                                    },
+                                    onCancelled = {
+                                        isSigningIn = false
+                                        Toast.makeText(context, "Sign-In cancelled", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onError = { errorMsg ->
+                                        isSigningIn = false
+                                        if (errorMsg == "UNCONFIGURED") {
+                                            showConfigWarningDialog = true
+                                        } else {
+                                            Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -236,21 +219,23 @@ fun WelcomeScreen(
                         shape = RoundedCornerShape(50.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .defaultMinSize(minHeight = 54.dp)
                             .testTag("continue_with_google"),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_google_logo),
                             contentDescription = "Google Logo",
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                             tint = Color.Unspecified
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = "Continue with Google",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -269,14 +254,16 @@ fun WelcomeScreen(
                         shape = RoundedCornerShape(50.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .defaultMinSize(minHeight = 54.dp)
                             .testTag("continue_as_guest"),
                         border = BorderStroke(1.dp, Color(0xFF374151))
                     ) {
                         Text(
                             text = "Continue as Guest",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

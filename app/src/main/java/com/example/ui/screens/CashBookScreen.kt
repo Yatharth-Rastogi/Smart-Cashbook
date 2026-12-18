@@ -3,8 +3,12 @@ package com.example.ui.screens
 import android.app.DatePickerDialog
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.utils.SecurityUtils
+import java.io.ByteArrayOutputStream
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -190,124 +194,103 @@ fun CashBookScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Sales vs Daily Expenses vs Sub-Ledgers Tab Selection (Premium Material 3 design)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            color = if (isDark) Color(0xFF0F1420) else Color(0xFFF1F5F9),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isDark) Color(0xFF1E283E) else Color(0xFFE2E8F0),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .padding(4.dp)
-                ) {
-                    val activeBgColor = if (isDark) Color(0xFF1E293B) else Color.White
-                    val activeContentColor = if (isDark) Color.White else Color(0xFF0F172A)
-                    val inactiveContentColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+                // Sales vs Daily Expenses vs Sub-Ledgers Tab Selection (Responsive Material 3 design)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isNarrowTabs = maxWidth < 340.dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .height(IntrinsicSize.Min)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                color = if (isDark) Color(0xFF0F1420) else Color(0xFFF1F5F9),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isDark) Color(0xFF1E283E) else Color(0xFFE2E8F0),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .padding(4.dp)
+                    ) {
+                        val activeBgColor = if (isDark) Color(0xFF1E293B) else Color.White
+                        val activeContentColor = if (isDark) Color.White else Color(0xFF0F172A)
+                        val inactiveContentColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .shadow(
-                                elevation = if (selectedSubTab == 0) 2.dp else 0.dp,
-                                shape = RoundedCornerShape(8.dp),
-                                clip = true
-                            )
-                            .background(if (selectedSubTab == 0) activeBgColor else Color.Transparent)
-                            .clickable { selectedSubTab = 0 }
-                            .padding(vertical = 10.dp, horizontal = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.AddCircle, 
-                                contentDescription = null, 
-                                tint = if (selectedSubTab == 0) activeContentColor else inactiveContentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Sales",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = if (selectedSubTab == 0) activeContentColor else inactiveContentColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .shadow(
-                                elevation = if (selectedSubTab == 1) 2.dp else 0.dp,
-                                shape = RoundedCornerShape(8.dp),
-                                clip = true
-                            )
-                            .background(if (selectedSubTab == 1) activeBgColor else Color.Transparent)
-                            .clickable { selectedSubTab = 1 }
-                            .padding(vertical = 10.dp, horizontal = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.ShoppingCart, 
-                                contentDescription = null, 
-                                tint = if (selectedSubTab == 1) activeContentColor else inactiveContentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Daily Entries",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = if (selectedSubTab == 1) activeContentColor else inactiveContentColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .shadow(
-                                elevation = if (selectedSubTab == 2) 2.dp else 0.dp,
-                                shape = RoundedCornerShape(8.dp),
-                                clip = true
-                            )
-                            .background(if (selectedSubTab == 2) activeBgColor else Color.Transparent)
-                            .clickable { 
-                                selectedSubTab = 2 
-                                activeDetailSubLedger = null // Reset detail sub-ledger to show list
+                        val tabItems = listOf(
+                            Triple(0, "Sales", Icons.Default.AddCircle),
+                            Triple(1, "Daily Entries", Icons.Default.ShoppingCart),
+                            Triple(2, "Sub-Ledgers", Icons.Default.Folder)
+                        )
+
+                        tabItems.forEach { (tabIdx, title, icon) ->
+                            val isSelected = selectedSubTab == tabIdx
+                            val tabWeight = if (tabIdx == 0) 0.95f else 1.15f
+                            Box(
+                                modifier = Modifier
+                                    .weight(tabWeight)
+                                    .fillMaxHeight()
+                                    .defaultMinSize(minHeight = 42.dp)
+                                    .shadow(
+                                        elevation = if (isSelected) 2.dp else 0.dp,
+                                        shape = RoundedCornerShape(8.dp),
+                                        clip = true
+                                    )
+                                    .background(if (isSelected) activeBgColor else Color.Transparent)
+                                    .clickable {
+                                        selectedSubTab = tabIdx
+                                        if (tabIdx == 2) activeDetailSubLedger = null
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 3.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isNarrowTabs) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) activeContentColor else inactiveContentColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            color = if (isSelected) activeContentColor else inactiveContentColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) activeContentColor else inactiveContentColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = if (isSelected) activeContentColor else inactiveContentColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
-                            .padding(vertical = 10.dp, horizontal = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Folder, 
-                                contentDescription = null, 
-                                tint = if (selectedSubTab == 2) activeContentColor else inactiveContentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Sub-Ledgers",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = if (selectedSubTab == 2) activeContentColor else inactiveContentColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }
@@ -366,7 +349,7 @@ fun CashBookScreen(
                             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                         ) {
                             Box(modifier = Modifier.background(cardBgBrush)) {
-                                Column(modifier = Modifier.padding(20.dp)) {
+                                Column(modifier = Modifier.padding(16.dp)) {
                                     // Header and dynamic filter type text
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -376,7 +359,7 @@ fun CashBookScreen(
                                         Text(
                                             text = "CASH BOOK DASHBOARD",
                                             fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.2.sp,
+                                            letterSpacing = 1.1.sp,
                                             color = if (isDark) Color(0xFF9CA3AF) else Color(0xFF4B5563),
                                             fontSize = 11.sp,
                                             modifier = Modifier.weight(1f),
@@ -393,7 +376,7 @@ fun CashBookScreen(
                                                     .clip(RoundedCornerShape(16.dp))
                                                     .background(if (isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9))
                                                     .clickable { isDateMenuExpanded = true }
-                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
@@ -417,6 +400,9 @@ fun CashBookScreen(
                                                     },
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 140.dp),
                                                     color = if (isDark) Color(0xFF38BDF8) else Color(0xFF2563EB)
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
@@ -508,10 +494,17 @@ fun CashBookScreen(
 
                                     // Three stats columns side-by-side matching original cash book layout
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Min),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
                                             Text(
                                                 text = "Total Charge",
                                                 fontSize = 10.sp,
@@ -531,7 +524,13 @@ fun CashBookScreen(
                                             )
                                         }
 
-                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
                                             Text(
                                                 text = "Total Cost",
                                                 fontSize = 10.sp,
@@ -551,7 +550,13 @@ fun CashBookScreen(
                                             )
                                         }
 
-                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
                                             Text(
                                                 text = "Net Profit",
                                                 fontSize = 10.sp,
@@ -624,23 +629,33 @@ fun CashBookScreen(
                                     // Payment Breakdown Methods Indicators
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFFBBF24)))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
                                                 text = "Cash: ₹${stats.cash.toInt()}",
                                                 fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 color = if (isDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
                                             )
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF3B82F6)))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
                                                 text = "Online: ₹${stats.online.toInt()}",
                                                 fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 color = if (isDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
                                             )
                                         }
@@ -717,10 +732,13 @@ fun CashBookScreen(
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Icon(
                                             Icons.Default.AccountBalanceWallet,
                                             contentDescription = null,
@@ -732,6 +750,8 @@ fun CashBookScreen(
                                             text = "Monthly Budget Tracker",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -740,14 +760,13 @@ fun CashBookScreen(
                                         onClick = {
                                             budgetInput = if (monthlyBudget > 0) monthlyBudget.toInt().toString() else ""
                                             showBudgetDialog = true
-                                        },
-                                        modifier = Modifier.size(28.dp)
+                                        }
                                     ) {
                                         Icon(
                                             Icons.Default.Edit,
                                             contentDescription = "Set Budget",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -758,14 +777,27 @@ fun CashBookScreen(
                                 val budgetSet = monthlyBudget > 0.0
 
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
                                         Text("Spent", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text("₹${String.format(Locale.getDefault(), "%.0f", totalSpent)}", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Column(modifier = Modifier.weight(1.2f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .fillMaxHeight(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
                                         Text("Monthly Budget", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             if (budgetSet) "₹${String.format(Locale.getDefault(), "%.0f", monthlyBudget)}" else "Not Set",
@@ -776,7 +808,13 @@ fun CashBookScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
                                         Text("Remaining", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         val remaining = if (budgetSet) monthlyBudget - totalSpent else 0.0
                                         Text(
@@ -852,6 +890,10 @@ fun CashBookScreen(
                                             value = budgetInput,
                                             onValueChange = { budgetInput = it },
                                             label = { Text("Budget Amount (₹)") },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 52.dp),
+                                            textStyle = LocalTextStyle.current.copy(lineHeight = 22.sp),
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                                             keyboardActions = KeyboardActions(onDone = {
                                                 focusManager.clearFocus()
@@ -942,21 +984,40 @@ fun CashBookScreen(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("SUB-LEDGERS OVERVIEW", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        "SUB-LEDGERS OVERVIEW",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.1.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Active Ledgers: $totalLedgers", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "Active Ledgers: $totalLedgers",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("Cumulative Balance", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Cumulative Balance", fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         "₹${String.format(Locale.getDefault(), "%,.0f", netBalance)}",
                                         fontWeight = FontWeight.Black,
                                         fontSize = 18.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         color = if (netBalance >= 0) Color(0xFF10B981) else Color(0xFFEF4444)
                                     )
                                 }
@@ -995,9 +1056,9 @@ fun CashBookScreen(
                                     .clickable { activeDetailSubLedger = subLedger }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(16.dp),
+                                    modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     val subLedgerIcon = getIconForSubLedger(subLedger.name)
                                     val subLedgerColor = getColorForSubLedger(subLedger.name)
@@ -1021,22 +1082,29 @@ fun CashBookScreen(
                                         )
                                     }
                                     
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(subLedger.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                            if (subLedger.description.isNotEmpty()) {
-                                                Text(subLedger.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            } else {
-                                                Text("No description", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), style = androidx.compose.ui.text.TextStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
-                                            }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            subLedger.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (subLedger.description.isNotEmpty()) {
+                                            Text(subLedger.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        } else {
+                                            Text("No description", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), style = androidx.compose.ui.text.TextStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
                                         }
+                                    }
                                     
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text("Balance", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Balance", fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             "₹${String.format(Locale.getDefault(), "%,.0f", closingBalance)}",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp,
+                                            maxLines = 1,
                                             color = if (closingBalance >= 0) Color(0xFF10B981) else Color(0xFFEF4444)
                                         )
                                     }
@@ -1323,11 +1391,10 @@ fun SubLedgerDetailView(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onBack) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Sub-Ledger Details", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Sub-Ledger Details", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         
         // Ledger Header Card
@@ -1339,74 +1406,107 @@ fun SubLedgerDetailView(
             border = BorderStroke(1.dp, if (isDark) Color(0xFF243247) else Color(0xFFE2E8F0)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    val subLedgerIcon = getIconForSubLedger(subLedger.name)
-                    val subLedgerColor = getColorForSubLedger(subLedger.name)
-                    val isDefaultFolder = subLedgerIcon == Icons.Default.Folder
+            Column(modifier = Modifier.padding(14.dp)) {
+                val subLedgerIcon = getIconForSubLedger(subLedger.name)
+                val subLedgerColor = getColorForSubLedger(subLedger.name)
+                val isDefaultFolder = subLedgerIcon == Icons.Default.Folder
 
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(
-                                    if (isDefaultFolder) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-                                    else subLedgerColor.copy(alpha = 0.15f), 
-                                    shape = RoundedCornerShape(8.dp)
-                                ),
-                            contentAlignment = Alignment.Center
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stackBalance = maxWidth < 300.dp
+
+                    val folderHeader: @Composable (Modifier) -> Unit = { mod ->
+                        Row(
+                            modifier = mod,
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = subLedgerIcon, 
-                                contentDescription = null, 
-                                tint = if (isDefaultFolder) MaterialTheme.colorScheme.primary else subLedgerColor, 
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = subLedger.name,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 18.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            if (subLedger.description.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(subLedger.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(
+                                        if (isDefaultFolder) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+                                        else subLedgerColor.copy(alpha = 0.15f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = subLedgerIcon,
+                                    contentDescription = null,
+                                    tint = if (isDefaultFolder) MaterialTheme.colorScheme.primary else subLedgerColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = subLedger.name,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 17.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (subLedger.description.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        subLedger.description,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Created on: ${java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault()).format(java.util.Date(subLedger.createdDate))}",
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                )
+                            }
+                        }
+                    }
+
+                    val balanceBlock: @Composable (Alignment.Horizontal) -> Unit = { align ->
+                        Column(horizontalAlignment = align) {
+                            Text("Closing Balance", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Created on: ${java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault()).format(java.util.Date(subLedger.createdDate))}",
+                                "₹${String.format(Locale.getDefault(), "%,.0f", netBalance)}",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 19.sp,
+                                maxLines = 1,
+                                color = if (netBalance >= 0) Color(0xFF10B981) else Color(0xFFEF4444)
+                            )
+                            Text(
+                                text = if (netBalance >= 0) "Surplus Inflow" else "Deficit Outflow",
                                 fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                maxLines = 1,
+                                fontWeight = FontWeight.Bold,
+                                color = if (netBalance >= 0) Color(0xFF10B981) else Color(0xFFEF4444)
                             )
                         }
                     }
-                    
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Closing Balance", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            "₹${String.format(Locale.getDefault(), "%,.0f", netBalance)}",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 20.sp,
-                            color = if (netBalance >= 0) Color(0xFF10B981) else Color(0xFFEF4444)
-                        )
-                        Text(
-                            text = if (netBalance >= 0) "Surplus Inflow" else "Deficit Outflow",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (netBalance >= 0) Color(0xFF10B981) else Color(0xFFEF4444)
-                        )
+
+                    if (stackBalance) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            folderHeader(Modifier.fillMaxWidth())
+                            balanceBlock(Alignment.Start)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            folderHeader(Modifier.weight(1f))
+                            balanceBlock(Alignment.End)
+                        }
                     }
                 }
                 
@@ -1415,13 +1515,15 @@ fun SubLedgerDetailView(
                 // Add Entry directly inside ledger
                 Button(
                     onClick = onAddEntry,
-                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 44.dp),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Entry to this Ledger", fontSize = 13.sp)
+                    Text("Add Entry to this Ledger", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1524,7 +1626,7 @@ fun TransactionItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -1542,7 +1644,7 @@ fun TransactionItemCard(
                         color = Color(0xFF10B981),
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        modifier = Modifier.padding(start = 4.dp)
+                        maxLines = 1
                     )
                 }
 
@@ -1550,7 +1652,7 @@ fun TransactionItemCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val customerStr = when {
@@ -1573,6 +1675,7 @@ fun TransactionItemCard(
                         text = "Charge: ₹${transaction.amountCharged.toInt()}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -1582,19 +1685,22 @@ fun TransactionItemCard(
                 // Date and Sub-Badge
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = dateFormat.format(Date(transaction.date)),
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
 
                     // Payment Badge Row
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -1608,21 +1714,18 @@ fun TransactionItemCard(
                                     text = transaction.paymentMode,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
                                     color = modeColor
                                 )
                             }
                         }
 
-                        // Options dropdown triggers
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(28.dp)
-                        ) {
+                        IconButton(onClick = onDelete) {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = "Delete",
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1713,17 +1816,23 @@ fun TransactionEntryDialog(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text(selectedTemplate?.name ?: "Tap to Quick Fill Template")
-                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = selectedTemplate?.name ?: "Tap to Quick Fill Template",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                         }
                         if (templates.isNotEmpty()) {
                             DropdownMenu(
                                 expanded = isTemplateMenuExpanded,
                                 onDismissRequest = { isTemplateMenuExpanded = false },
-                                modifier = Modifier.fillMaxWidth(0.8f)
+                                modifier = Modifier.widthIn(min = 200.dp, max = 300.dp)
                             ) {
                                 templates.forEach { template ->
                                     DropdownMenuItem(
@@ -2017,12 +2126,14 @@ fun ExpenseEntryDialog(
     val context = LocalContext.current
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            val localPath = saveImageToInternalStorage(context, uri)
+            val localPath = saveImageToInternalStorage(context, uri, viewModel.getActiveReceiptDir())
             if (localPath != null) {
                 receiptPath = localPath
+            } else {
+                Toast.makeText(context, "Invalid image or exceeds 5 MB limit.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -2049,6 +2160,7 @@ fun ExpenseEntryDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
                             .background(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                                 shape = RoundedCornerShape(12.dp)
@@ -2064,6 +2176,7 @@ fun ExpenseEntryDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (!isIncome) activeExpenseBg else Color.Transparent)
                                 .then(
@@ -2081,7 +2194,7 @@ fun ExpenseEntryDialog(
                                     isIncome = false 
                                     selectedTemplate = null
                                 }
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -2091,12 +2204,14 @@ fun ExpenseEntryDialog(
                                     tint = if (!isIncome) activeExpenseContent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     "Expense",
                                     fontWeight = FontWeight.Bold,
                                     color = if (!isIncome) activeExpenseContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 14.sp
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -2104,6 +2219,7 @@ fun ExpenseEntryDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isIncome) activeIncomeBg else Color.Transparent)
                                 .then(
@@ -2121,7 +2237,7 @@ fun ExpenseEntryDialog(
                                     isIncome = true 
                                     selectedTemplate = null
                                 }
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -2131,12 +2247,14 @@ fun ExpenseEntryDialog(
                                     tint = if (isIncome) activeIncomeContent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     "Income",
                                     fontWeight = FontWeight.Bold,
                                     color = if (isIncome) activeIncomeContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 14.sp
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -2160,17 +2278,23 @@ fun ExpenseEntryDialog(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text(selectedTemplate?.name ?: "Tap to Quick Fill Template")
-                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = selectedTemplate?.name ?: "Tap to Quick Fill Template",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                         }
                         if (availableExpenseTemplates.isNotEmpty()) {
                             DropdownMenu(
                                 expanded = isTemplateMenuExpanded,
                                 onDismissRequest = { isTemplateMenuExpanded = false },
-                                modifier = Modifier.fillMaxWidth(0.8f)
+                                modifier = Modifier.widthIn(min = 200.dp, max = 300.dp)
                             ) {
                                 availableExpenseTemplates.forEach { template ->
                                     DropdownMenuItem(
@@ -2271,11 +2395,10 @@ fun ExpenseEntryDialog(
                             },
                             shape = RoundedCornerShape(20.dp),
                             color = chipBg,
-                            border = chipBorder,
-                            modifier = Modifier.height(36.dp)
+                            border = chipBorder
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -2288,6 +2411,7 @@ fun ExpenseEntryDialog(
                                 Text(
                                     text = catLabel,
                                     fontSize = 12.sp,
+                                    maxLines = 1,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     color = contentColor
                                 )
@@ -2399,14 +2523,20 @@ fun ExpenseEntryDialog(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(currentSubLedgerName, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                currentSubLedgerName,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                         }
                         DropdownMenu(
                             expanded = isSubLedgerDropdownExpanded,
                             onDismissRequest = { isSubLedgerDropdownExpanded = false },
-                            modifier = Modifier.fillMaxWidth(0.7f)
+                            modifier = Modifier.widthIn(min = 200.dp, max = 300.dp)
                         ) {
                             DropdownMenuItem(
                                 text = { Text("None / General") },
@@ -2429,7 +2559,7 @@ fun ExpenseEntryDialog(
                     IconButton(
                         onClick = { showCreateSubLedgerDialog = true },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .background(MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp))
                     ) {
                         Icon(
@@ -2581,20 +2711,23 @@ fun ExpenseEntryDialog(
                         }
                         
                         IconButton(
-                            onClick = { receiptPath = null },
-                            modifier = Modifier.size(28.dp)
+                            onClick = { receiptPath = null }
                         ) {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = "Remove receipt",
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 } else {
                     OutlinedButton(
-                        onClick = { imagePickerLauncher.launch("image/*") },
+                        onClick = {
+                            imagePickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -2631,28 +2764,56 @@ fun ExpenseEntryDialog(
     }
 }
 
-// Utility function to copy gallery image securely to internal files folder
-fun saveImageToInternalStorage(context: Context, uri: Uri): String? {
+// Utility function to copy gallery image securely to user-scoped internal directory with magic-byte & size validation
+fun saveImageToInternalStorage(context: Context, uri: Uri, targetDir: File = context.filesDir): String? {
     return try {
-        val inputStream = context.contentResolver.openInputStream(uri) ?: return null
-        val fileName = "receipt_${System.currentTimeMillis()}.jpg"
-        val file = File(context.filesDir, fileName)
-        file.outputStream().use { outputStream ->
-            inputStream.copyTo(outputStream)
+        val resolver = context.contentResolver
+        val declaredSize = runCatching {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull() ?: -1L
+        if (declaredSize > SecurityUtils.MAX_RECEIPT_BYTES) return null
+
+        val bytes = resolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(8192)
+            val out = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > SecurityUtils.MAX_RECEIPT_BYTES) return null
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        } ?: return null
+
+        if (!SecurityUtils.isValidImageBytes(bytes)) return null
+        if (!targetDir.exists()) targetDir.mkdirs()
+
+        val ext = when {
+            bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() -> "png"
+            bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() -> "webp"
+            else -> "jpg"
         }
+        val fileName = SecurityUtils.sanitizeFileName("receipt_${System.currentTimeMillis()}.$ext")
+        val file = SecurityUtils.resolveSafeChildFile(targetDir, fileName) ?: return null
+        file.writeBytes(bytes)
         file.absolutePath
     } catch (e: Exception) {
-        e.printStackTrace()
+        Log.e("CashBookScreen", "Failed to save receipt image", e)
         null
     }
 }
 
 fun downloadReceiptToPublicFolder(context: Context, filePath: String): Boolean {
-    val srcFile = File(filePath)
-    if (!srcFile.exists()) return false
-
     return try {
-        val fileName = "Receipt_${System.currentTimeMillis()}.jpg"
+        val filesCanonical = context.filesDir.canonicalPath
+        val srcFile = File(filePath)
+        if (!srcFile.canonicalPath.startsWith(filesCanonical + File.separator) || !srcFile.exists()) {
+            return false
+        }
+
+        val fileName = SecurityUtils.sanitizeFileName("Receipt_${System.currentTimeMillis()}.jpg")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val contentValues = ContentValues().apply {
@@ -2662,26 +2823,21 @@ fun downloadReceiptToPublicFolder(context: Context, filePath: String): Boolean {
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
             if (uri != null) {
-                resolver.openOutputStream(uri).use { outputStream ->
-                    if (outputStream != null) {
-                        FileInputStream(srcFile).use { inputStream ->
-                            inputStream.copyTo(outputStream)
-                        }
-                        true
-                    } else {
-                        false
+                resolver.openOutputStream(uri)?.use { outputStream ->
+                    FileInputStream(srcFile).use { inputStream ->
+                        inputStream.copyTo(outputStream)
                     }
-                }
+                    true
+                } ?: false
             } else {
                 false
             }
         } else {
-            // Below Android Q
             val targetDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             if (!targetDir.exists()) {
                 targetDir.mkdirs()
             }
-            val targetFile = File(targetDir, fileName)
+            val targetFile = SecurityUtils.resolveSafeChildFile(targetDir, fileName) ?: return false
             FileInputStream(srcFile).use { inputStream ->
                 FileOutputStream(targetFile).use { outputStream ->
                     inputStream.copyTo(outputStream)
@@ -2690,7 +2846,7 @@ fun downloadReceiptToPublicFolder(context: Context, filePath: String): Boolean {
             true
         }
     } catch (e: Exception) {
-        e.printStackTrace()
+        Log.e("CashBookScreen", "Failed to export receipt image", e)
         false
     }
 }
@@ -2879,21 +3035,25 @@ fun ExpenseItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = expense.category,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
                     )
                     
                     Text(
                         text = (if (expense.isIncome) "+" else "-") + "₹${expense.amount.toInt()}",
                         color = if (expense.isIncome) Color(0xFF10B981) else MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        maxLines = 1
                     )
                 }
 
@@ -2911,26 +3071,29 @@ fun ExpenseItemCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = dateFormat.format(Date(expense.date)),
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (!expense.receiptPath.isNullOrBlank()) {
                             var showReceiptPreview by remember { mutableStateOf(false) }
 
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .size(24.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .size(28.dp)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(MaterialTheme.colorScheme.outlineVariant)
                                     .clickable { showReceiptPreview = true }
@@ -3011,14 +3174,13 @@ fun ExpenseItemCard(
                         }
 
                         IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(28.dp)
+                            onClick = onDelete
                         ) {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = "Delete",
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

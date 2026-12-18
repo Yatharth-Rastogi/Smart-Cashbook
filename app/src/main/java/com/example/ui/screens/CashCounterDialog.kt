@@ -35,6 +35,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -105,8 +106,9 @@ fun CashCounterDialog(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 520.dp)
-                .fillMaxHeight(0.85f)
+                .fillMaxHeight(0.88f)
                 .heightIn(max = 780.dp)
+                .imePadding()
                 .clip(RoundedCornerShape(24.dp))
                 .border(
                     width = 1.dp,
@@ -118,15 +120,18 @@ fun CashCounterDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(14.dp)
             ) {
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
@@ -141,24 +146,27 @@ fun CashCounterDialog(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "Cash Denomination Counter",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
                                 "Quickly count cash and copy breakdown",
                                 fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
                     IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                        onClick = onDismiss
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -188,20 +196,24 @@ fun CashCounterDialog(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     "TOTAL AMOUNT",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     "₹${String.format(Locale.getDefault(), "%,d", totalAmount)}",
-                                    fontSize = 24.sp,
+                                    fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = if (totalAmount > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onBackground
                                 )
                             }
@@ -220,13 +232,15 @@ fun CashCounterDialog(
                                         "TOTAL ITEMS",
                                         fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
                                     )
                                     Text(
                                         "$totalNotesCount",
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -282,164 +296,201 @@ fun CashCounterDialog(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
-                                // Denomination Color Tag / Badge
-                                Box(
-                                    modifier = Modifier
-                                        .width(75.dp)
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(denom.color.copy(alpha = 0.2f))
-                                        .border(1.dp, denom.color, RoundedCornerShape(8.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        "₹${denom.value}",
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 14.sp,
-                                        color = if (isDark) denom.color else Color(0xFF1E293B)
-                                    )
-                                }
+                                val isNarrowRow = maxWidth < 305.dp
 
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                // Quick Increment/Decrement Buttons
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    // Minus Button
+                                val badgeContent: @Composable (Modifier) -> Unit = { badgeModifier ->
                                     Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isDark) Color(0xFF1E293B) else Color.White)
-                                            .border(1.dp, if (isDark) Color(0xFF2D3748) else Color(0xFFE2E8F0), CircleShape)
-                                            .clickable {
-                                                val currentVal = currentText.toIntOrNull() ?: 0
-                                                if (currentVal > 0) {
-                                                    counts[denom.value] = if (currentVal - 1 == 0) "" else (currentVal - 1).toString()
-                                                }
-                                            },
+                                        modifier = badgeModifier
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(denom.color.copy(alpha = 0.2f))
+                                            .border(1.dp, denom.color, RoundedCornerShape(8.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Remove,
-                                            contentDescription = "Decrease",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurface
+                                        Text(
+                                            "₹${denom.value}",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            color = if (isDark) denom.color else Color(0xFF1E293B)
                                         )
                                     }
+                                }
 
-                                    // Input Count Field using high precision BasicTextField to avoid truncation/alignment quirks
-                                    Box(
-                                        modifier = Modifier
-                                            .width(64.dp)
-                                            .height(36.dp)
-                                            .background(
-                                                color = if (isDark) Color(0xFF1E283C) else Color(0xFFF1F5F9),
-                                                shape = RoundedCornerShape(8.dp)
-                                            )
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isDark) Color(0xFF2D3748) else Color(0xFFCBD5E1),
-                                                shape = RoundedCornerShape(8.dp)
-                                            ),
-                                        contentAlignment = Alignment.Center
+                                val stepperContent: @Composable () -> Unit = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        androidx.compose.foundation.text.BasicTextField(
-                                            value = currentText,
-                                            onValueChange = { newVal: String ->
-                                                if (newVal.all { char -> char.isDigit() }) {
-                                                    counts[denom.value] = newVal
-                                                }
-                                            },
-                                            textStyle = androidx.compose.ui.text.TextStyle(
-                                                textAlign = TextAlign.Center,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 15.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            ),
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Number,
-                                                imeAction = if (isLast) ImeAction.Done else ImeAction.Next
-                                            ),
-                                            keyboardActions = KeyboardActions(
-                                                onNext = {
-                                                    if (index + 1 < focusRequesters.size) {
-                                                        focusRequesters[index + 1].requestFocus()
-                                                    } else {
-                                                        focusManager.clearFocus()
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isDark) Color(0xFF1E293B) else Color.White)
+                                                .border(1.dp, if (isDark) Color(0xFF2D3748) else Color(0xFFE2E8F0), CircleShape)
+                                                .clickable {
+                                                    val currentVal = currentText.toIntOrNull() ?: 0
+                                                    if (currentVal > 0) {
+                                                        counts[denom.value] = if (currentVal - 1 == 0) "" else (currentVal - 1).toString()
                                                     }
                                                 },
-                                                onDone = { focusManager.clearFocus() }
-                                            ),
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 4.dp)
-                                                .focusRequester(focusRequesters[index]),
-                                            decorationBox = { innerTextField ->
-                                                if (currentText.isEmpty()) {
-                                                    Text(
-                                                        text = "0",
-                                                        textAlign = TextAlign.Center,
-                                                        style = androidx.compose.ui.text.TextStyle(
-                                                            textAlign = TextAlign.Center,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 15.sp,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                                        ),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
-                                                }
-                                                innerTextField()
-                                            }
-                                        )
-                                    }
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Remove,
+                                                contentDescription = "Decrease",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
 
-                                    // Plus Button
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isDark) Color(0xFF1E293B) else Color.White)
-                                            .border(1.dp, if (isDark) Color(0xFF2D3748) else Color(0xFFE2E8F0), CircleShape)
-                                            .clickable {
-                                                val currentVal = currentText.toIntOrNull() ?: 0
-                                                counts[denom.value] = (currentVal + 1).toString()
-                                            },
-                                        contentAlignment = Alignment.Center
+                                        Box(
+                                            modifier = Modifier
+                                                .width(54.dp)
+                                                .height(36.dp)
+                                                .background(
+                                                    color = if (isDark) Color(0xFF1E283C) else Color(0xFFF1F5F9),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (isDark) Color(0xFF2D3748) else Color(0xFFCBD5E1),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            androidx.compose.foundation.text.BasicTextField(
+                                                value = currentText,
+                                                onValueChange = { newVal: String ->
+                                                    if (newVal.all { char -> char.isDigit() }) {
+                                                        counts[denom.value] = newVal
+                                                    }
+                                                },
+                                                textStyle = androidx.compose.ui.text.TextStyle(
+                                                    textAlign = TextAlign.Center,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 15.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Number,
+                                                    imeAction = if (isLast) ImeAction.Done else ImeAction.Next
+                                                ),
+                                                keyboardActions = KeyboardActions(
+                                                    onNext = {
+                                                        if (index + 1 < focusRequesters.size) {
+                                                            focusRequesters[index + 1].requestFocus()
+                                                        } else {
+                                                            focusManager.clearFocus()
+                                                        }
+                                                    },
+                                                    onDone = { focusManager.clearFocus() }
+                                                ),
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp)
+                                                    .focusRequester(focusRequesters[index]),
+                                                decorationBox = { innerTextField ->
+                                                    if (currentText.isEmpty()) {
+                                                        Text(
+                                                            text = "0",
+                                                            textAlign = TextAlign.Center,
+                                                            style = androidx.compose.ui.text.TextStyle(
+                                                                textAlign = TextAlign.Center,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 15.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                                            ),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                    }
+                                                    innerTextField()
+                                                }
+                                            )
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isDark) Color(0xFF1E293B) else Color.White)
+                                                .border(1.dp, if (isDark) Color(0xFF2D3748) else Color(0xFFE2E8F0), CircleShape)
+                                                .clickable {
+                                                    val currentVal = currentText.toIntOrNull() ?: 0
+                                                    counts[denom.value] = (currentVal + 1).toString()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = "Increase",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val subtotalContent: @Composable (Modifier) -> Unit = { subMod ->
+                                    Column(
+                                        modifier = subMod,
+                                        horizontalAlignment = Alignment.End
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = "Increase",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurface
+                                        Text(
+                                            "Subtotal",
+                                            fontSize = 8.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            "₹${String.format(Locale.getDefault(), "%,d", rowSubtotal)}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (rowSubtotal > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.weight(1f))
-
-                                // Subtotal Calculation
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        "Subtotal",
-                                        fontSize = 8.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        "₹${String.format(Locale.getDefault(), "%,d", rowSubtotal)}",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = if (rowSubtotal > 0) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurface
-                                    )
+                                if (isNarrowRow) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            badgeContent(Modifier.width(72.dp))
+                                            subtotalContent(Modifier.weight(1f))
+                                        }
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            stepperContent()
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        badgeContent(Modifier.width(60.dp))
+                                        stepperContent()
+                                        subtotalContent(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -451,6 +502,7 @@ fun CashCounterDialog(
                 // Bottom Action Buttons using responsive adaptive container
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val isCompactWidth = maxWidth < 400.dp
+                    val buttonPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     if (isCompactWidth) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -466,11 +518,12 @@ fun CashCounterDialog(
                                         Toast.makeText(context, "Cleared cash counter", Toast.LENGTH_SHORT).show()
                                     },
                                     modifier = Modifier.weight(1f),
+                                    contentPadding = buttonPadding,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Clear", fontSize = 12.sp)
+                                    Text("Clear", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
 
                                 Button(
@@ -483,11 +536,12 @@ fun CashCounterDialog(
                                         containerColor = if (isDark) Color(0xFF1E293B) else Color(0xFF64748B)
                                     ),
                                     modifier = Modifier.weight(1f),
+                                    contentPadding = buttonPadding,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy Info", fontSize = 12.sp)
+                                    Text("Copy Info", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
 
@@ -499,20 +553,22 @@ fun CashCounterDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                     modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = buttonPadding,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Apply Sum", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Apply Sum", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             } else {
                                 Button(
                                     onClick = onDismiss,
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                     modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = buttonPadding,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Close", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Close", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -528,11 +584,12 @@ fun CashCounterDialog(
                                     Toast.makeText(context, "Cleared cash counter", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.weight(0.9f),
+                                contentPadding = buttonPadding,
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Clear", fontSize = 12.sp)
+                                Text("Clear", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
                             Button(
@@ -545,11 +602,12 @@ fun CashCounterDialog(
                                     containerColor = if (isDark) Color(0xFF1E293B) else Color(0xFF64748B)
                                 ),
                                 modifier = Modifier.weight(1f),
+                                contentPadding = buttonPadding,
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy Info", fontSize = 12.sp)
+                                Text("Copy Info", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
                             if (onApply != null) {
@@ -560,20 +618,22 @@ fun CashCounterDialog(
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                     modifier = Modifier.weight(1.3f),
+                                    contentPadding = buttonPadding,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Apply Sum", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Apply Sum", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             } else {
                                 Button(
                                     onClick = onDismiss,
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                     modifier = Modifier.weight(1.1f),
+                                    contentPadding = buttonPadding,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("Close", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Close", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

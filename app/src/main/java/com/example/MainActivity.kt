@@ -1,8 +1,9 @@
 package com.example
 
-import android.content.Context
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import com.example.utils.SecurityUtils
 
 enum class AppTab {
     CASH_BOOK, TEMPLATES, CUSTOMERS, ANALYTICS, REPORTS_TOOLS
@@ -65,19 +67,26 @@ class MainActivity : ComponentActivity() {
             }
             MyApplicationTheme(darkTheme = darkTheme) {
                 val context = LocalContext.current
-                val sharedPrefs = remember { context.getSharedPreferences("csc_prefs", Context.MODE_PRIVATE) }
-                
-                // Track security state
-                val isPinEnabled = remember { sharedPrefs.getBoolean("pin_enabled", false) }
-                var isUnlocked by remember { mutableStateOf(!isPinEnabled) }
+                val isPinEnabled by viewModel.isPinEnabled.collectAsState()
+                val activeScopeKey by viewModel.activeScopeKey.collectAsState()
+                var isUnlocked by remember { mutableStateOf(!SecurityUtils.isPinEnabled(context)) }
+
+                val protectScreen = isPinEnabled || !isUnlocked
+                DisposableEffect(protectScreen) {
+                    if (protectScreen) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                    onDispose { }
+                }
 
                 // Automatically re-lock the application when it goes to the background (ON_STOP)
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_STOP) {
-                            val pinEnabled = sharedPrefs.getBoolean("pin_enabled", false)
-                            if (pinEnabled) {
+                            if (SecurityUtils.isPinEnabled(context)) {
                                 isUnlocked = false
                             }
                         }
@@ -104,14 +113,15 @@ class MainActivity : ComponentActivity() {
                         WelcomeScreen(
                             viewModel = viewModel,
                             onLoginSuccess = {
-                                val pinEnabled = sharedPrefs.getBoolean("pin_enabled", false)
-                                isUnlocked = !pinEnabled
+                                isUnlocked = !SecurityUtils.isPinEnabled(context)
                             }
                         )
                     } else if (!isUnlocked) {
                         PinLockScreen(onVerified = { isUnlocked = true })
                     } else {
-                        MainAppScaffold(viewModel = viewModel)
+                        key(activeScopeKey) {
+                            MainAppScaffold(viewModel = viewModel)
+                        }
                     }
                 }
             }
@@ -123,6 +133,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainAppScaffold(viewModel: CscViewModel) {
     var currentTab by remember { mutableStateOf(AppTab.CASH_BOOK) }
+    BackHandler(enabled = currentTab != AppTab.CASH_BOOK) {
+        currentTab = AppTab.CASH_BOOK
+    }
     val userName by viewModel.userDisplayName.collectAsState()
     val avatarLetter = remember(userName) {
         if (userName.equals("Admin", ignoreCase = true)) {
@@ -286,6 +299,7 @@ fun MainAppScaffold(viewModel: CscViewModel) {
         ) {
             Box(
                 modifier = Modifier
+                    .fillMaxHeight()
                     .fillMaxWidth()
                     .widthIn(max = 640.dp)
             ) {
@@ -317,7 +331,8 @@ fun RowScope.CustomNavigationItem(
  
     val contentColor by animateColorAsState(
         targetValue = if (selected) activeContentColor else inactiveContentColor,
-        animationSpec = tween(durationMillis = duration)
+        animationSpec = tween(durationMillis = duration),
+        label = "nav_color"
     )
   
     val glowColor = if (isDark) {
@@ -329,7 +344,9 @@ fun RowScope.CustomNavigationItem(
     Box(
         modifier = Modifier
             .weight(1f)
-            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .defaultMinSize(minHeight = 48.dp)
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
             .drawBehind {
                 if (selected) {
                     drawCircle(
@@ -346,28 +363,26 @@ fun RowScope.CustomNavigationItem(
                     )
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
-                .padding(vertical = 8.dp, horizontal = 0.dp)
+                .fillMaxWidth()
+                .padding(vertical = 8.dp, horizontal = 2.dp)
         ) {
             CompositionLocalProvider(LocalContentColor provides contentColor) {
                 icon()
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = label,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     letterSpacing = (-0.25).sp
                 )
             }

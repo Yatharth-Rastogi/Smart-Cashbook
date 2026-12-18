@@ -1,0 +1,37 @@
+{
+  "entities": {
+    "CscUserBackup": {
+      "title": "CscUserBackup",
+      "description": "Encrypted-in-transit per-user Smart CashBook JSON backup stored in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Verified email address matching the authenticated user's token."
+        },
+        "backupJson": {
+          "type": "string",
+          "description": "Serialized Smart CashBook v2/v3 ledger backup payload (maximum 900,000 bytes)."
+        },
+        "lastUpdated": {
+          "type": "integer",
+          "description": "Client epoch milliseconds timestamp when backup was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["email", "backupJson", "lastUpdated", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/csc_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/CscUserBackup"
+      },
+      "description": "Per-user isolated cloud backup document keyed by Firebase Auth UID."
+    }
+  }
+}

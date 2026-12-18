@@ -1,28 +1,42 @@
 package com.example.data.repository
 
+import android.content.Context
+import android.util.Base64
+import android.util.Log
 import com.example.data.local.ExpenseDao
 import com.example.data.local.ExpenseTemplateDao
 import com.example.data.local.ServiceTemplateDao
-import com.example.data.local.TransactionDao
 import com.example.data.local.SubLedgerDao
+import com.example.data.local.TransactionDao
 import com.example.data.models.CustomerSummary
 import com.example.data.models.Expense
 import com.example.data.models.ExpenseTemplate
 import com.example.data.models.ServiceTemplate
-import com.example.data.models.Transaction
 import com.example.data.models.SubLedger
+import com.example.data.models.Transaction
+import com.example.utils.SecurityUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
+
+data class RestoreResult(
+    val success: Boolean,
+    val monthlyBudget: Double? = null,
+    val displayName: String? = null
+)
 
 class CscRepository(
     private val serviceTemplateDao: ServiceTemplateDao,
     private val transactionDao: TransactionDao,
     private val expenseDao: ExpenseDao,
     private val expenseTemplateDao: ExpenseTemplateDao,
-    private val subLedgerDao: SubLedgerDao
+    private val subLedgerDao: SubLedgerDao,
+    private val scopeKey: String = "guest"
 ) {
     val allTemplates: Flow<List<ServiceTemplate>> = serviceTemplateDao.getAllTemplates()
     val allTransactions: Flow<List<Transaction>> = transactionDao.getAllTransactions()
@@ -31,11 +45,18 @@ class CscRepository(
     val allSubLedgers: Flow<List<SubLedger>> = subLedgerDao.getAllSubLedgers()
     val customerSummaries: Flow<List<CustomerSummary>> = transactionDao.getCustomerSummaries()
 
-    private val restoreMutex = kotlinx.coroutines.sync.Mutex()
-
+    private val restoreMutex = Mutex()
 
     suspend fun checkAndPrepopulateTemplates() {
         // No-op: Disabled to allow a completely clean start without default templates
+    }
+
+    suspend fun isDatabaseEmpty(): Boolean {
+        return transactionDao.getCount() == 0 &&
+            expenseDao.getAllExpensesList().isEmpty() &&
+            subLedgerDao.getAllSubLedgersList().isEmpty() &&
+            serviceTemplateDao.getAllTemplatesList().isEmpty() &&
+            expenseTemplateDao.getAllExpenseTemplatesList().isEmpty()
     }
 
     suspend fun insertTemplate(template: ServiceTemplate) = serviceTemplateDao.insertTemplate(template)
@@ -53,8 +74,11 @@ class CscRepository(
     suspend fun updateExpense(expense: Expense) = expenseDao.updateExpense(expense)
     suspend fun deleteExpense(expense: Expense) = expenseDao.deleteExpense(expense)
     suspend fun clearAllExpenses() = expenseDao.deleteAllExpenses()
-    fun getExpensesInRange(startDate: Long, endDate: Long): Flow<List<Expense>> = expenseDao.getExpensesInRange(startDate, endDate)
-    suspend fun getExpensesInRangeList(startDate: Long, endDate: Long): List<Expense> = expenseDao.getExpensesInRangeList(startDate, endDate)
+    fun getExpensesInRange(startDate: Long, endDate: Long): Flow<List<Expense>> =
+        expenseDao.getExpensesInRange(startDate, endDate)
+
+    suspend fun getExpensesInRangeList(startDate: Long, endDate: Long): List<Expense> =
+        expenseDao.getExpensesInRangeList(startDate, endDate)
 
     // Sub-Ledger operations
     suspend fun insertSubLedger(subLedger: SubLedger) = subLedgerDao.insertSubLedger(subLedger)
@@ -69,7 +93,6 @@ class CscRepository(
     suspend fun clearAllExpenseTemplates() = expenseTemplateDao.deleteAllExpenseTemplates()
     suspend fun clearAllServiceTemplates() = serviceTemplateDao.deleteAllTemplates()
 
-
     fun getTransactionsForCustomer(name: String, mobile: String): Flow<List<Transaction>> =
         transactionDao.getTransactionsForCustomer(name, mobile)
 
@@ -79,136 +102,232 @@ class CscRepository(
     suspend fun getTransactionsInRangeList(startDate: Long, endDate: Long): List<Transaction> =
         transactionDao.getTransactionsInRangeList(startDate, endDate)
 
-    suspend fun exportBackupJson(): String {
+    suspend fun exportBackupJson(
+        includeReceiptBase64: Boolean = true,
+        monthlyBudget: Double? = null,
+        displayName: String? = null
+    ): String {
         val templates = serviceTemplateDao.getAllTemplatesList()
         val txs = transactionDao.getAllTransactions().first()
         val exps = expenseDao.getAllExpenses().first()
         val expTemplates = expenseTemplateDao.getAllExpenseTemplatesList()
-        
-        val sb = StringBuilder()
-        sb.append("{\n")
-        sb.append("  \"version\": 2,\n")
-        sb.append("  \"templates\": [\n")
-        templates.forEachIndexed { i, t ->
-            sb.append("    {\n")
-            sb.append("      \"name\": \"${escapeJson(t.name)}\",\n")
-            sb.append("      \"defaultCharge\": ${t.defaultCharge},\n")
-            sb.append("      \"defaultCost\": ${t.defaultCost},\n")
-            sb.append("      \"isCustom\": ${t.isCustom}\n")
-            sb.append("    }${if (i < templates.size - 1) "," else ""}\n")
-        }
-        sb.append("  ],\n")
-        sb.append("  \"transactions\": [\n")
-        txs.forEachIndexed { i, tx ->
-            sb.append("    {\n")
-            sb.append("      \"date\": ${tx.date},\n")
-            sb.append("      \"isoTimestamp\": \"${tx.isoTimestamp}\",\n")
-            sb.append("      \"dateStr\": \"${tx.formattedDate}\",\n")
-            sb.append("      \"timeStr\": \"${tx.formattedTime}\",\n")
-            sb.append("      \"customerName\": \"${escapeJson(tx.customerName)}\",\n")
-            sb.append("      \"customerMobile\": \"${escapeJson(tx.customerMobile)}\",\n")
-            sb.append("      \"serviceName\": \"${escapeJson(tx.serviceName)}\",\n")
-            sb.append("      \"amountCharged\": ${tx.amountCharged},\n")
-            sb.append("      \"serviceCost\": ${tx.serviceCost},\n")
-            sb.append("      \"profit\": ${tx.profit},\n")
-            sb.append("      \"paymentMode\": \"${escapeJson(tx.paymentMode)}\",\n")
-            sb.append("      \"notes\": \"${escapeJson(tx.notes)}\"\n")
-            sb.append("    }${if (i < txs.size - 1) "," else ""}\n")
-        }
-        sb.append("  ],\n")
-        sb.append("  \"expenses\": [\n")
-        exps.forEachIndexed { i, exp ->
-            sb.append("    {\n")
-            sb.append("      \"date\": ${exp.date},\n")
-            sb.append("      \"isoTimestamp\": \"${exp.isoTimestamp}\",\n")
-            sb.append("      \"dateStr\": \"${exp.formattedDate}\",\n")
-            sb.append("      \"timeStr\": \"${exp.formattedTime}\",\n")
-            sb.append("      \"category\": \"${escapeJson(exp.category)}\",\n")
-            sb.append("      \"amount\": ${exp.amount},\n")
-            sb.append("      \"paymentMode\": \"${escapeJson(exp.paymentMode)}\",\n")
-            sb.append("      \"notes\": \"${escapeJson(exp.notes)}\",\n")
-            sb.append("      \"iconName\": ${if (exp.iconName != null) "\"${escapeJson(exp.iconName)}\"" else "null"},\n")
-            sb.append("      \"receiptBase64\": ${if (exp.receiptBase64 != null) "\"${exp.receiptBase64}\"" else "null"}\n")
-            sb.append("    }${if (i < exps.size - 1) "," else ""}\n")
-        }
-        sb.append("  ],\n")
-        sb.append("  \"expenseTemplates\": [\n")
-        expTemplates.forEachIndexed { i, et ->
-            sb.append("    {\n")
-            sb.append("      \"name\": \"${escapeJson(et.name)}\",\n")
-            sb.append("      \"defaultAmount\": ${et.defaultAmount ?: "null"},\n")
-            sb.append("      \"iconName\": ${if (et.iconName != null) "\"${escapeJson(et.iconName)}\"" else "null"},\n")
-            sb.append("      \"defaultPaymentMode\": \"${escapeJson(et.defaultPaymentMode)}\"\n")
-            sb.append("    }${if (i < expTemplates.size - 1) "," else ""}\n")
-        }
-        sb.append("  ]\n")
-        sb.append("}")
-        return sb.toString()
-    }
+        val subLedgers = subLedgerDao.getAllSubLedgersList()
+        val subLedgerNameById = subLedgers.associate { it.id to it.name.take(120) }
 
-    private fun escapeJson(str: String): String {
-        return str.replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-    }
+        val root = JSONObject()
+        root.put("version", 4)
+        if (monthlyBudget != null && monthlyBudget.isFinite() && monthlyBudget >= 0.0) {
+            root.put("monthlyBudget", monthlyBudget)
+        }
+        if (!displayName.isNullOrBlank()) {
+            root.put("displayName", displayName.trim().take(30))
+        }
 
-    suspend fun restoreBackupJson(jsonString: String, context: android.content.Context): Boolean = restoreMutex.withLock {
-        try {
-            val templatesList = mutableListOf<ServiceTemplate>()
-            val transactionsList = mutableListOf<Transaction>()
-            val expensesList = mutableListOf<Expense>()
-            val expenseTemplatesList = mutableListOf<ExpenseTemplate>()
+        val templatesArr = JSONArray()
+        templates.forEach { t ->
+            templatesArr.put(JSONObject().apply {
+                put("name", t.name.take(120))
+                put("defaultCharge", t.defaultCharge)
+                put("defaultCost", t.defaultCost)
+                put("isCustom", t.isCustom)
+            })
+        }
+        root.put("templates", templatesArr)
 
-            val templatesStart = jsonString.indexOf("\"templates\":")
-            val transactionsStart = jsonString.indexOf("\"transactions\":")
-            val expensesStart = jsonString.indexOf("\"expenses\":")
-            val expenseTemplatesStart = jsonString.indexOf("\"expenseTemplates\":")
-            
-            if (templatesStart == -1 || transactionsStart == -1) return false
+        val txArr = JSONArray()
+        txs.forEach { tx ->
+            txArr.put(JSONObject().apply {
+                put("date", tx.date)
+                put("isoTimestamp", tx.isoTimestamp)
+                put("dateStr", tx.formattedDate)
+                put("timeStr", tx.formattedTime)
+                put("customerName", tx.customerName.take(120))
+                put("customerMobile", tx.customerMobile.take(30))
+                put("serviceName", tx.serviceName.take(120))
+                put("amountCharged", tx.amountCharged)
+                put("serviceCost", tx.serviceCost)
+                put("profit", tx.profit)
+                put("paymentMode", tx.paymentMode.take(40))
+                put("notes", tx.notes.take(500))
+            })
+        }
+        root.put("transactions", txArr)
 
-            val templatesBlock = getBlockContent(jsonString, templatesStart)
-            var idx = 0
-            while (true) {
-                val objStart = templatesBlock.indexOf("{", idx)
-                if (objStart == -1) break
-                val objEnd = templatesBlock.indexOf("}", objStart)
-                if (objEnd == -1) break
-                val objText = templatesBlock.substring(objStart, objEnd + 1)
-                
-                val name = getValue(objText, "name")
-                val defaultCharge = getValue(objText, "defaultCharge").toDoubleOrNull() ?: 0.0
-                val defaultCost = getValue(objText, "defaultCost").toDoubleOrNull() ?: 0.0
-                val isCustom = getValue(objText, "isCustom").toBoolean()
-                
-                if (name.isNotEmpty()) {
-                    templatesList.add(ServiceTemplate(name = name, defaultCharge = defaultCharge, defaultCost = defaultCost, isCustom = isCustom))
+        val expArr = JSONArray()
+        exps.forEach { exp ->
+            expArr.put(JSONObject().apply {
+                put("date", exp.date)
+                put("isoTimestamp", exp.isoTimestamp)
+                put("dateStr", exp.formattedDate)
+                put("timeStr", exp.formattedTime)
+                put("category", exp.category.take(120))
+                put("amount", exp.amount)
+                put("paymentMode", exp.paymentMode.take(40))
+                put("notes", exp.notes.take(500))
+                put("isIncome", exp.isIncome)
+                put("entryType", if (exp.isIncome) "income" else "expense")
+                if (exp.subLedgerId != null) {
+                    put("subLedgerId", exp.subLedgerId)
+                    val ledgerName = subLedgerNameById[exp.subLedgerId]
+                    if (!ledgerName.isNullOrBlank()) {
+                        put("subLedgerName", ledgerName)
+                    }
                 }
-                idx = objEnd
+                if (exp.iconName != null) put("iconName", exp.iconName.take(60)) else put("iconName", JSONObject.NULL)
+                if (includeReceiptBase64 && exp.receiptBase64 != null) {
+                    put("receiptBase64", exp.receiptBase64)
+                } else {
+                    put("receiptBase64", JSONObject.NULL)
+                }
+            })
+        }
+        root.put("expenses", expArr)
+
+        val expTempArr = JSONArray()
+        expTemplates.forEach { et ->
+            expTempArr.put(JSONObject().apply {
+                put("name", et.name.take(120))
+                if (et.defaultAmount != null) put("defaultAmount", et.defaultAmount) else put("defaultAmount", JSONObject.NULL)
+                if (et.iconName != null) put("iconName", et.iconName.take(60)) else put("iconName", JSONObject.NULL)
+                put("defaultPaymentMode", et.defaultPaymentMode.take(40))
+                put("isIncome", et.isIncome)
+                put("entryType", if (et.isIncome) "income" else "expense")
+            })
+        }
+        root.put("expenseTemplates", expTempArr)
+
+        val subLedgersArr = JSONArray()
+        subLedgers.forEach { sl ->
+            subLedgersArr.put(JSONObject().apply {
+                put("id", sl.id)
+                put("name", sl.name.take(120))
+                put("description", sl.description.take(300))
+                put("createdDate", sl.createdDate)
+            })
+        }
+        root.put("subLedgers", subLedgersArr)
+
+        return root.toString(2)
+    }
+
+    suspend fun restoreBackupJson(jsonString: String, context: Context): Boolean =
+        restoreBackupWithDetails(jsonString, context).success
+
+    suspend fun restoreBackupWithDetails(jsonString: String, context: Context): RestoreResult = restoreMutex.withLock {
+        if (jsonString.isBlank() || jsonString.toByteArray(Charsets.UTF_8).size > SecurityUtils.MAX_LOCAL_BACKUP_BYTES) {
+            return@withLock RestoreResult(false)
+        }
+
+        return@withLock try {
+            val root = JSONObject(jsonString)
+            val hasRecognizedSection = root.has("templates") ||
+                root.has("transactions") ||
+                root.has("expenses") ||
+                root.has("expenseTemplates") ||
+                root.has("subLedgers") ||
+                root.has("monthlyBudget")
+            if (!hasRecognizedSection) return@withLock RestoreResult(false)
+
+            val restoredMonthlyBudget: Double? = when {
+                root.has("monthlyBudget") && !root.isNull("monthlyBudget") -> {
+                    val v = root.optDouble("monthlyBudget", Double.NaN)
+                    if (v.isFinite() && v >= 0.0) v else null
+                }
+                root.has("monthly_budget") && !root.isNull("monthly_budget") -> {
+                    val v = root.optDouble("monthly_budget", Double.NaN)
+                    if (v.isFinite() && v >= 0.0) v else null
+                }
+                else -> null
             }
 
-            val transactionsBlock = getBlockContent(jsonString, transactionsStart)
-            idx = 0
-            while (true) {
-                val objStart = transactionsBlock.indexOf("{", idx)
-                if (objStart == -1) break
-                val objEnd = transactionsBlock.indexOf("}", objStart)
-                if (objEnd == -1) break
-                val objText = transactionsBlock.substring(objStart, objEnd + 1)
-                
-                val date = parseTimestamp(objText)
-                val customerName = getValue(objText, "customerName")
-                val customerMobile = getValue(objText, "customerMobile")
-                val serviceName = getValue(objText, "serviceName")
-                val amountCharged = getValue(objText, "amountCharged").toDoubleOrNull() ?: 0.0
-                val serviceCost = getValue(objText, "serviceCost").toDoubleOrNull() ?: 0.0
-                val profit = getValue(objText, "profit").toDoubleOrNull() ?: 0.0
-                val paymentMode = getValue(objText, "paymentMode")
-                val notes = getValue(objText, "notes")
-                
-                if (serviceName.isNotEmpty()) {
-                    transactionsList.add(Transaction(
+            val restoredDisplayName: String? = when {
+                root.has("displayName") && !root.isNull("displayName") ->
+                    root.optString("displayName", "").trim().take(30).ifEmpty { null }
+                root.has("userName") && !root.isNull("userName") ->
+                    root.optString("userName", "").trim().take(30).ifEmpty { null }
+                else -> null
+            }
+
+            val templatesList = mutableListOf<ServiceTemplate>()
+            val transactionsList = mutableListOf<Transaction>()
+            val expenseTemplatesList = mutableListOf<ExpenseTemplate>()
+
+            // 1. Parse and restore Sub-Ledgers FIRST so newly generated Room IDs can be mapped onto expenses
+            val oldIdToNewSubLedgerId = mutableMapOf<Int, Int>()
+            val nameLowerToSubLedgerId = mutableMapOf<String, Int>()
+            subLedgerDao.getAllSubLedgersList().forEach { existingSl ->
+                nameLowerToSubLedgerId[existingSl.name.lowercase().trim()] = existingSl.id
+                oldIdToNewSubLedgerId[existingSl.id] = existingSl.id
+            }
+
+            val subLedgersArr = root.optJSONArray("subLedgers")
+            if (subLedgersArr != null) {
+                for (i in 0 until subLedgersArr.length()) {
+                    val obj = subLedgersArr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "").trim().take(120)
+                    if (name.isEmpty()) continue
+                    val oldId = if (obj.has("id") && !obj.isNull("id")) {
+                        obj.optInt("id", -1).takeIf { it > 0 }
+                    } else null
+                    val description = obj.optString("description", "").trim().take(300)
+                    val createdDate = obj.optLong("createdDate", System.currentTimeMillis()).let {
+                        if (it > 0L) it else System.currentTimeMillis()
+                    }
+                    val nameKey = name.lowercase().trim()
+                    val resolvedId = nameLowerToSubLedgerId[nameKey] ?: run {
+                        val insertedId = subLedgerDao.insertSubLedger(
+                            SubLedger(
+                                name = name,
+                                description = description,
+                                createdDate = createdDate
+                            )
+                        ).toInt()
+                        nameLowerToSubLedgerId[nameKey] = insertedId
+                        insertedId
+                    }
+                    if (oldId != null) {
+                        oldIdToNewSubLedgerId[oldId] = resolvedId
+                    }
+                }
+            }
+            val validSubLedgerIds = nameLowerToSubLedgerId.values.toSet()
+
+            // 2. Parse Service Templates & Transactions
+            val templatesArr = root.optJSONArray("templates") ?: JSONArray()
+            for (i in 0 until templatesArr.length()) {
+                val obj = templatesArr.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim().take(120)
+                if (name.isEmpty()) continue
+                val defaultCharge = sanitizeAmount(obj.optDouble("defaultCharge", 0.0))
+                val defaultCost = sanitizeAmount(obj.optDouble("defaultCost", 0.0))
+                val isCustom = obj.optBoolean("isCustom", true)
+                templatesList.add(
+                    ServiceTemplate(
+                        name = name,
+                        defaultCharge = defaultCharge,
+                        defaultCost = defaultCost,
+                        isCustom = isCustom
+                    )
+                )
+            }
+
+            val txArr = root.optJSONArray("transactions") ?: JSONArray()
+            for (i in 0 until txArr.length()) {
+                val obj = txArr.optJSONObject(i) ?: continue
+                val serviceName = obj.optString("serviceName", "").trim().take(120)
+                if (serviceName.isEmpty()) continue
+                val date = parseTimestamp(obj)
+                val customerName = obj.optString("customerName", "").trim().take(120)
+                val customerMobile = obj.optString("customerMobile", "").trim().take(30)
+                val amountCharged = sanitizeAmount(obj.optDouble("amountCharged", 0.0))
+                val serviceCost = sanitizeAmount(obj.optDouble("serviceCost", 0.0))
+                val rawProfit = obj.optDouble("profit", amountCharged - serviceCost)
+                val profit = if (rawProfit.isFinite()) rawProfit else (amountCharged - serviceCost)
+                val paymentMode = obj.optString("paymentMode", "Cash").trim().take(40).ifEmpty { "Cash" }
+                val notes = obj.optString("notes", "").trim().take(500)
+
+                transactionsList.add(
+                    Transaction(
                         date = date,
                         customerName = customerName,
                         customerMobile = customerMobile,
@@ -218,48 +337,62 @@ class CscRepository(
                         profit = profit,
                         paymentMode = paymentMode,
                         notes = notes
-                    ))
-                }
-                idx = objEnd
+                    )
+                )
             }
 
-            if (expensesStart != -1) {
-                val expensesBlock = getBlockContent(jsonString, expensesStart)
-                idx = 0
-                while (true) {
-                    val objStart = expensesBlock.indexOf("{", idx)
-                    if (objStart == -1) break
-                    val objEnd = expensesBlock.indexOf("}", objStart)
-                    if (objEnd == -1) break
-                    val objText = expensesBlock.substring(objStart, objEnd + 1)
-                    
-                    val date = parseTimestamp(objText)
-                    val category = getValue(objText, "category")
-                    val amount = getValue(objText, "amount").toDoubleOrNull() ?: 0.0
-                    val paymentMode = getValue(objText, "paymentMode")
-                    val notes = getValue(objText, "notes")
-                    val iconNameVal = getValue(objText, "iconName")
-                    val iconName = if (iconNameVal != "null" && iconNameVal.isNotEmpty()) iconNameVal else null
-                    val receiptBase64Val = getValue(objText, "receiptBase64")
-                    val receiptBase64 = if (receiptBase64Val != "null" && receiptBase64Val.isNotEmpty()) receiptBase64Val else null
-                    
+            // 3. Parse Daily Entries (Expenses & Income) with subLedgerId mapping & tolerant isIncome parsing
+            val expensesList = mutableListOf<Expense>()
+            val receiptDir = SecurityUtils.getUserReceiptDir(context, scopeKey)
+            val expArr = root.optJSONArray("expenses")
+            if (expArr != null) {
+                for (i in 0 until expArr.length()) {
+                    val obj = expArr.optJSONObject(i) ?: continue
+                    val category = obj.optString("category", "").trim().take(120)
+                    if (category.isEmpty()) continue
+                    val date = parseTimestamp(obj)
+                    val amount = sanitizeAmount(obj.optDouble("amount", 0.0))
+                    val paymentMode = obj.optString("paymentMode", "Cash").trim().take(40).ifEmpty { "Cash" }
+                    val notes = obj.optString("notes", "").trim().take(500)
+                    val isIncome = parseIsIncome(obj)
+                    val rawSubLedgerId = if (obj.has("subLedgerId") && !obj.isNull("subLedgerId")) {
+                        obj.optInt("subLedgerId", -1).takeIf { it > 0 }
+                    } else null
+                    val rawSubLedgerName = if (obj.has("subLedgerName") && !obj.isNull("subLedgerName")) {
+                        obj.optString("subLedgerName", "").trim().lowercase(Locale.ROOT).ifEmpty { null }
+                    } else null
+                    val resolvedSubLedgerId = rawSubLedgerName?.let { nameLowerToSubLedgerId[it] }
+                        ?: rawSubLedgerId?.let { oldIdToNewSubLedgerId[it] }
+                        ?: rawSubLedgerId?.takeIf { it in validSubLedgerIds }
+
+                    val iconName = if (obj.isNull("iconName")) null else obj.optString("iconName", "").trim().take(60).ifEmpty { null }
+                    val receiptBase64Raw = if (obj.isNull("receiptBase64")) null else obj.optString("receiptBase64", "").trim().ifEmpty { null }
+
                     var finalReceiptPath: String? = null
-                    if (receiptBase64 != null) {
+                    var safeBase64: String? = null
+                    if (receiptBase64Raw != null && receiptBase64Raw.length <= SecurityUtils.MAX_RECEIPT_BYTES * 2) {
                         try {
-                            val decodedBytes = android.util.Base64.decode(receiptBase64, android.util.Base64.DEFAULT)
-                            val fileName = "receipt_restored_${System.currentTimeMillis()}_$idx.jpg"
-                            val file = java.io.File(context.filesDir, fileName)
-                            file.outputStream().use { fos ->
-                                fos.write(decodedBytes)
+                            val decodedBytes = Base64.decode(receiptBase64Raw, Base64.DEFAULT)
+                            if (SecurityUtils.isValidImageBytes(decodedBytes)) {
+                                val safeFile = SecurityUtils.resolveSafeChildFile(
+                                    receiptDir,
+                                    "receipt_restored_${System.currentTimeMillis()}_$i.jpg"
+                                )
+                                if (safeFile != null) {
+                                    safeFile.outputStream().use { fos -> fos.write(decodedBytes) }
+                                    finalReceiptPath = safeFile.absolutePath
+                                    safeBase64 = receiptBase64Raw
+                                }
+                            } else {
+                                Log.w(TAG, "Skipped invalid or oversized receipt attachment during restore")
                             }
-                            finalReceiptPath = file.absolutePath
                         } catch (e: Exception) {
-                            e.printStackTrace()
+                            Log.w(TAG, "Failed to decode receipt image during restore", e)
                         }
                     }
-                    
-                    if (category.isNotEmpty()) {
-                        expensesList.add(Expense(
+
+                    expensesList.add(
+                        Expense(
                             date = date,
                             category = category,
                             amount = amount,
@@ -267,39 +400,37 @@ class CscRepository(
                             notes = notes,
                             iconName = iconName,
                             receiptPath = finalReceiptPath,
-                            receiptBase64 = receiptBase64
-                        ))
-                    }
-                    idx = objEnd
+                            receiptBase64 = safeBase64,
+                            isIncome = isIncome,
+                            subLedgerId = resolvedSubLedgerId
+                        )
+                    )
                 }
             }
 
-            if (expenseTemplatesStart != -1) {
-                val templatesBlock = getBlockContent(jsonString, expenseTemplatesStart)
-                idx = 0
-                while (true) {
-                    val objStart = templatesBlock.indexOf("{", idx)
-                    if (objStart == -1) break
-                    val objEnd = templatesBlock.indexOf("}", objStart)
-                    if (objEnd == -1) break
-                    val objText = templatesBlock.substring(objStart, objEnd + 1)
-                    
-                    val name = getValue(objText, "name")
-                    val defaultAmountVal = getValue(objText, "defaultAmount")
-                    val defaultAmount = if (defaultAmountVal != "null" && defaultAmountVal.isNotEmpty()) defaultAmountVal.toDoubleOrNull() else null
-                    val iconNameVal = getValue(objText, "iconName")
-                    val iconName = if (iconNameVal != "null" && iconNameVal.isNotEmpty()) iconNameVal else null
-                    val defaultPaymentMode = getValue(objText, "defaultPaymentMode").ifEmpty { "Cash" }
-                    
-                    if (name.isNotEmpty()) {
-                        expenseTemplatesList.add(ExpenseTemplate(
+            // 4. Parse Expense/Income Templates
+            val expTempArr = root.optJSONArray("expenseTemplates")
+            if (expTempArr != null) {
+                for (i in 0 until expTempArr.length()) {
+                    val obj = expTempArr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "").trim().take(120)
+                    if (name.isEmpty()) continue
+                    val defaultAmount = if (obj.isNull("defaultAmount")) null else {
+                        val v = obj.optDouble("defaultAmount", Double.NaN)
+                        if (v.isFinite() && v >= 0.0) v else null
+                    }
+                    val iconName = if (obj.isNull("iconName")) null else obj.optString("iconName", "").trim().take(60).ifEmpty { null }
+                    val defaultPaymentMode = obj.optString("defaultPaymentMode", "Cash").trim().take(40).ifEmpty { "Cash" }
+                    val isIncome = parseIsIncome(obj)
+                    expenseTemplatesList.add(
+                        ExpenseTemplate(
                             name = name,
                             defaultAmount = defaultAmount,
                             iconName = iconName,
-                            defaultPaymentMode = defaultPaymentMode
-                        ))
-                    }
-                    idx = objEnd
+                            defaultPaymentMode = defaultPaymentMode,
+                            isIncome = isIncome
+                        )
+                    )
                 }
             }
 
@@ -310,12 +441,13 @@ class CscRepository(
                 templatesList.forEach { restored ->
                     val matched = existingByName[restored.name.lowercase().trim()]
                     if (matched != null) {
-                        val updated = matched.copy(
-                            defaultCharge = restored.defaultCharge,
-                            defaultCost = restored.defaultCost,
-                            isCustom = restored.isCustom
+                        serviceTemplateDao.updateTemplate(
+                            matched.copy(
+                                defaultCharge = restored.defaultCharge,
+                                defaultCost = restored.defaultCost,
+                                isCustom = restored.isCustom
+                            )
                         )
-                        serviceTemplateDao.updateTemplate(updated)
                     } else {
                         toInsert.add(restored)
                     }
@@ -324,6 +456,7 @@ class CscRepository(
                     serviceTemplateDao.insertTemplates(toInsert)
                 }
             }
+
             if (transactionsList.isNotEmpty()) {
                 val existingTxs = transactionDao.getAllTransactionsList()
                 val existingKeys = existingTxs.map { tx ->
@@ -341,14 +474,15 @@ class CscRepository(
                     transactionDao.insertTransactions(toInsert)
                 }
             }
+
             if (expensesList.isNotEmpty()) {
                 val existingExps = expenseDao.getAllExpensesList()
                 val existingKeys = existingExps.map { exp ->
-                    "${exp.date}_${exp.category.lowercase().trim()}_${exp.amount}"
+                    "${exp.date}_${exp.category.lowercase().trim()}_${exp.amount}_${exp.isIncome}_${exp.subLedgerId ?: -1}"
                 }.toMutableSet()
                 val toInsert = mutableListOf<Expense>()
                 expensesList.forEach { exp ->
-                    val restoredKey = "${exp.date}_${exp.category.lowercase().trim()}_${exp.amount}"
+                    val restoredKey = "${exp.date}_${exp.category.lowercase().trim()}_${exp.amount}_${exp.isIncome}_${exp.subLedgerId ?: -1}"
                     if (!existingKeys.contains(restoredKey)) {
                         toInsert.add(exp)
                         existingKeys.add(restoredKey)
@@ -358,6 +492,7 @@ class CscRepository(
                     expenseDao.insertExpenses(toInsert)
                 }
             }
+
             if (expenseTemplatesList.isNotEmpty()) {
                 val existing = expenseTemplateDao.getAllExpenseTemplatesList()
                 val existingByName = existing.associateBy { it.name.lowercase().trim() }
@@ -365,13 +500,14 @@ class CscRepository(
                 expenseTemplatesList.forEach { restored ->
                     val matched = existingByName[restored.name.lowercase().trim()]
                     if (matched != null) {
-                        val updated = matched.copy(
-                            defaultAmount = restored.defaultAmount,
-                            iconName = restored.iconName,
-                            defaultPaymentMode = restored.defaultPaymentMode,
-                            isIncome = restored.isIncome
+                        expenseTemplateDao.updateExpenseTemplate(
+                            matched.copy(
+                                defaultAmount = restored.defaultAmount,
+                                iconName = restored.iconName,
+                                defaultPaymentMode = restored.defaultPaymentMode,
+                                isIncome = restored.isIncome
+                            )
                         )
-                        expenseTemplateDao.updateExpenseTemplate(updated)
                     } else {
                         toInsert.add(restored)
                     }
@@ -380,88 +516,80 @@ class CscRepository(
                     expenseTemplateDao.insertExpenseTemplates(toInsert)
                 }
             }
-            true
+
+            RestoreResult(
+                success = true,
+                monthlyBudget = restoredMonthlyBudget,
+                displayName = restoredDisplayName
+            )
         } catch (e: Exception) {
-            e.printStackTrace()
-            false
+            Log.e(TAG, "Failed to restore backup JSON", e)
+            RestoreResult(false)
         }
     }
 
-    private fun getBlockContent(json: String, startIdx: Int): String {
-        val listStart = json.indexOf("[", startIdx)
-        if (listStart == -1) return ""
-        var openBrackets = 1
-        var curr = listStart + 1
-        while (curr < json.length && openBrackets > 0) {
-            if (json[curr] == '[') openBrackets++
-            else if (json[curr] == ']') openBrackets--
-            curr++
-        }
-        return json.substring(listStart, curr)
-    }
-
-    private fun getValue(json: String, key: String): String {
-        val keyToken = "\"$key\":"
-        val keyIdx = json.indexOf(keyToken)
-        if (keyIdx == -1) return ""
-        val valStart = keyIdx + keyToken.length
-        var curr = valStart
-        while (curr < json.length && (json[curr].isWhitespace() || json[curr] == ',')) {
-            curr++
-        }
-        if (curr >= json.length) return ""
-        if (json[curr] == '\"') {
-            val strStart = curr + 1
-            var strEnd = strStart
-            while (strEnd < json.length) {
-                if (json[strEnd] == '\"' && json[strEnd - 1] != '\\') {
-                    break
+    private fun parseIsIncome(obj: JSONObject): Boolean {
+        for (key in listOf("isIncome", "is_income", "income")) {
+            if (obj.has(key) && !obj.isNull(key)) {
+                when (val raw = obj.opt(key)) {
+                    is Boolean -> return raw
+                    is Number -> return raw.toInt() != 0
+                    is String -> {
+                        val norm = raw.trim().lowercase(Locale.ROOT)
+                        if (norm == "true" || norm == "1" || norm == "yes" || norm == "income") return true
+                        if (norm == "false" || norm == "0" || norm == "no" || norm == "expense") return false
+                    }
                 }
-                strEnd++
             }
-            return json.substring(strStart, strEnd)
-                .replace("\\\"", "\"")
-                .replace("\\\\", "\\")
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t")
-        } else {
-            var end = curr
-            while (end < json.length && json[end] != ',' && json[end] != '\n' && json[end] != '}' && json[end] != ']') {
-                end++
-            }
-            return json.substring(curr, end).trim()
         }
+        for (typeKey in listOf("entryType", "type")) {
+            if (obj.has(typeKey) && !obj.isNull(typeKey)) {
+                val typeVal = obj.optString(typeKey, "").trim().lowercase(Locale.ROOT)
+                if (typeVal == "income" || typeVal == "credit") return true
+                if (typeVal == "expense" || typeVal == "debit") return false
+            }
+        }
+        return false
     }
 
-    private fun parseTimestamp(objText: String): Long {
-        val directDate = getValue(objText, "date").toLongOrNull()
-        if (directDate != null && directDate > 0L) return directDate
+    private fun sanitizeAmount(value: Double): Double {
+        return if (value.isFinite() && value >= 0.0) value else 0.0
+    }
 
-        val createdAt = getValue(objText, "createdAt").toLongOrNull()
-        if (createdAt != null && createdAt > 0L) return createdAt
+    private fun parseTimestamp(obj: JSONObject): Long {
+        val directDate = obj.optLong("date", 0L)
+        if (directDate > 0L) return directDate
 
-        val iso = getValue(objText, "isoTimestamp")
-        if (iso.isNotEmpty() && iso != "null") {
+        val createdAt = obj.optLong("createdAt", 0L)
+        if (createdAt > 0L) return createdAt
+
+        val iso = if (obj.isNull("isoTimestamp")) "" else obj.optString("isoTimestamp", "")
+        if (iso.isNotEmpty()) {
             try {
                 val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
                 val parsed = sdf.parse(iso)
                 if (parsed != null) return parsed.time
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
-        val dateStr = getValue(objText, "dateStr")
-        val timeStr = getValue(objText, "timeStr")
-        if (dateStr.isNotEmpty() && dateStr != "null") {
+        val dateStr = if (obj.isNull("dateStr")) "" else obj.optString("dateStr", "")
+        val timeStr = if (obj.isNull("timeStr")) "" else obj.optString("timeStr", "")
+        if (dateStr.isNotEmpty()) {
             try {
-                val fullStr = if (timeStr.isNotEmpty() && timeStr != "null") "$dateStr $timeStr" else "$dateStr 12:00"
-                val pattern = if (timeStr.isNotEmpty() && timeStr != "null") "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
+                val fullStr = if (timeStr.isNotEmpty()) "$dateStr $timeStr" else "$dateStr 12:00"
+                val pattern = if (timeStr.isNotEmpty()) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
                 val sdf = SimpleDateFormat(pattern, Locale.getDefault())
                 val parsed = sdf.parse(fullStr)
                 if (parsed != null) return parsed.time
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         return System.currentTimeMillis()
+    }
+
+    companion object {
+        private const val TAG = "CscRepository"
     }
 }
