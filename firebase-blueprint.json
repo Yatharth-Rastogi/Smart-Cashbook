@@ -11,7 +11,7 @@
         },
         "backupJson": {
           "type": "string",
-          "description": "Serialized Smart CashBook v2/v3 ledger backup payload (maximum 900,000 bytes)."
+          "description": "Serialized Smart CashBook v2/v3/v4 ledger backup payload (maximum 900,000 bytes)."
         },
         "lastUpdated": {
           "type": "integer",

@@ -16,5 +16,16 @@
 local.properties
 .env
 debug.keystore
+debug.keystore.base64
+*.jks
+*.keystore
+*.p12
+*.pem
+app/release/
+*.apk
+*.aab
 *-debug.log
 
+# Note: app/google-services.json contains public Firebase client config (not a private key).
+# Uncomment the line below if you prefer not to track your own Firebase project config in git.
+# app/google-services.json

@@ -46,22 +46,8 @@ class CloudSyncManager(private val context: Context) {
     private val firestore: FirebaseFirestore? by lazy {
         try {
             if (FirebaseInitHelper.ensureInitialized(context)) {
-                val dbIdRes = context.resources.getIdentifier(
-                    "firestore_database_id",
-                    "string",
-                    context.packageName
-                )
-                if (dbIdRes != 0) {
-                    val customDbId = context.getString(dbIdRes).trim()
-                    if (customDbId.isNotEmpty()) {
-                        FirebaseFirestore.getInstance(customDbId)
-                    } else {
-                        FirebaseFirestore.getInstance()
-                    }
-                } else {
-                    // Connects to the user's existing (default) Firestore database in expense-tracker-mobile-a-2e34e
-                    FirebaseFirestore.getInstance()
-                }
+                // Target the Firebase project's Standard (default) Firestore database
+                FirebaseFirestore.getInstance()
             } else {
                 null
             }

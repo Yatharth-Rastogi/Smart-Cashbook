@@ -101,8 +101,12 @@ fun PinLockScreen(
             isLockedOut -> "Too many incorrect attempts!\nTry again in $secondsRemaining seconds"
             isError -> {
                 if (limit > 0) {
-                    val remaining = (limit - (failedAttempts % limit)).let { if (it == 0 && failedAttempts > 0) limit else it }
-                    "Incorrect Security PIN. Try Again!\n($remaining attempts left)"
+                    if (failedAttempts >= limit) {
+                        "Incorrect Security PIN. Try Again!\n(Next wrong attempt locks app)"
+                    } else {
+                        val remaining = limit - failedAttempts
+                        "Incorrect Security PIN. Try Again!\n($remaining attempts left)"
+                    }
                 } else {
                     "Incorrect Security PIN. Try Again!"
                 }

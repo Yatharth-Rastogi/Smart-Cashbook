@@ -33,6 +33,7 @@ object SecurityUtils {
     const val MAX_RECEIPT_BYTES = 5 * 1024 * 1024 // 5 MB
     const val MAX_CLOUD_BACKUP_BYTES = 900_000 // Safely below Firestore 1 MiB document cap
     const val MAX_LOCAL_BACKUP_BYTES = 10 * 1024 * 1024 // 10 MB
+    private const val MAX_LOCKOUT_MS = 480_000L // Matches max progressive lockout (30s * 2^4)
 
     fun scopeIdForUser(uid: String?): String {
         val trimmed = uid?.trim().orEmpty()
@@ -336,7 +337,7 @@ object SecurityUtils {
 
         val wallRemainingMs = (wallUntil - wallNow).coerceAtLeast(0L)
         val elapsedRemainingMs = if (elapsedUntil > 0L) (elapsedUntil - elapsedNow).coerceAtLeast(0L) else 0L
-        val maxRemainingMs = maxOf(wallRemainingMs, elapsedRemainingMs)
+        val maxRemainingMs = maxOf(wallRemainingMs, elapsedRemainingMs).coerceAtMost(MAX_LOCKOUT_MS)
         return if (maxRemainingMs > 0L) (maxRemainingMs / 1000L) + 1L else 0L
     }
 
