@@ -1,14 +1,18 @@
 package com.example
 
 import android.content.Context
+import android.util.Base64
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
+import com.example.data.local.ExpenseTemplateDao
 import com.example.data.models.Expense
 import com.example.data.models.ExpenseTemplate
 import com.example.data.models.SubLedger
 import com.example.data.models.Transaction
 import com.example.data.repository.CscRepository
+import com.example.utils.SecurityUtils
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -48,7 +52,8 @@ class CloudBackupRestoreTest {
             sourceDb.expenseDao(),
             sourceDb.expenseTemplateDao(),
             sourceDb.subLedgerDao(),
-            scopeKey = "user_source"
+            scopeKey = "user_source",
+            database = sourceDb
         )
         targetRepo = CscRepository(
             targetDb.serviceTemplateDao(),
@@ -56,7 +61,8 @@ class CloudBackupRestoreTest {
             targetDb.expenseDao(),
             targetDb.expenseTemplateDao(),
             targetDb.subLedgerDao(),
-            scopeKey = "user_target"
+            scopeKey = "user_target",
+            database = targetDb
         )
     }
 
@@ -204,5 +210,143 @@ class CloudBackupRestoreTest {
         assertEquals(tripLedgerId, bonus.subLedgerId)
         assertFalse(fuel.isIncome)
         assertEquals(tripLedgerId, fuel.subLedgerId)
+    }
+
+    @Test
+    fun `restore rejects invalid json and preserves existing database records`() = runBlocking {
+        targetRepo.insertTransaction(
+            Transaction(
+                date = 1700000000000L,
+                customerName = "Existing Customer",
+                customerMobile = "9000000000",
+                serviceName = "Existing Entry",
+                amountCharged = 150.0,
+                serviceCost = 50.0,
+                profit = 100.0,
+                paymentMode = "Cash",
+                notes = ""
+            )
+        )
+
+        val result = targetRepo.restoreBackupWithDetails("{not-valid-json", context)
+        assertFalse(result.success)
+
+        val txs = targetRepo.allTransactions.first()
+        assertEquals(1, txs.size)
+        assertEquals("Existing Entry", txs.first().serviceName)
+    }
+
+    @Test
+    fun `restore rejects invalid section and field types before mutating database`() = runBlocking {
+        val wrongExpensesType = """
+            {
+              "version": 4,
+              "subLedgers": [{ "id": 1, "name": "Should Not Be Inserted" }],
+              "expenses": "corrupted"
+            }
+        """.trimIndent()
+        assertFalse(targetRepo.restoreBackupWithDetails(wrongExpensesType, context).success)
+        assertTrue(targetRepo.allSubLedgers.first().isEmpty())
+
+        val invalidBudget = """
+            {
+              "version": 4,
+              "monthlyBudget": "not-a-number",
+              "subLedgers": [{ "id": 1, "name": "Should Not Be Inserted" }]
+            }
+        """.trimIndent()
+        assertFalse(targetRepo.restoreBackupWithDetails(invalidBudget, context).success)
+        assertTrue(targetRepo.allSubLedgers.first().isEmpty())
+
+        val nonObjectArrayItem = """
+            {
+              "version": 4,
+              "subLedgers": [{ "id": 1, "name": "Should Not Be Inserted" }],
+              "transactions": ["bad-item"]
+            }
+        """.trimIndent()
+        assertFalse(targetRepo.restoreBackupWithDetails(nonObjectArrayItem, context).success)
+        assertTrue(targetRepo.allSubLedgers.first().isEmpty())
+    }
+
+    @Test
+    fun `mid-restore failure rolls back database transaction and cleans staged receipts without deleting existing files`() = runBlocking {
+        val receiptDir = SecurityUtils.getUserReceiptDir(context, "user_rollback_test")
+        receiptDir.mkdirs()
+        val existingReceipt = File(receiptDir, "existing_keep.jpg")
+        existingReceipt.writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3))
+
+        // Seed baseline row in targetDb so we can verify rollback keeps only pre-existing state
+        targetDb.subLedgerDao().insertSubLedger(SubLedger(name = "Baseline Ledger"))
+
+        val delegateDao = targetDb.expenseTemplateDao()
+        val failingTemplateDao = object : ExpenseTemplateDao by delegateDao {
+            override suspend fun insertExpenseTemplates(templates: List<ExpenseTemplate>) {
+                throw IllegalStateException("Simulated disk/SQLite failure mid-restore")
+            }
+        }
+        val failingRepo = CscRepository(
+            targetDb.serviceTemplateDao(),
+            targetDb.transactionDao(),
+            targetDb.expenseDao(),
+            failingTemplateDao,
+            targetDb.subLedgerDao(),
+            scopeKey = "user_rollback_test",
+            database = targetDb
+        )
+
+        val validJpegBase64 = Base64.encodeToString(
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10, 0x4A, 0x46),
+            Base64.NO_WRAP
+        )
+        val backupJson = """
+            {
+              "version": 4,
+              "subLedgers": [{ "id": 5, "name": "Rollback SubLedger", "description": "Temp" }],
+              "transactions": [
+                {
+                  "date": 1700000100000,
+                  "customerName": "Test",
+                  "customerMobile": "9999999999",
+                  "serviceName": "Rollback Tx",
+                  "amountCharged": 100.0,
+                  "serviceCost": 20.0,
+                  "profit": 80.0,
+                  "paymentMode": "Cash",
+                  "notes": ""
+                }
+              ],
+              "expenses": [
+                {
+                  "date": 1700000200000,
+                  "category": "Rollback Expense",
+                  "amount": 500.0,
+                  "paymentMode": "Cash",
+                  "notes": "",
+                  "isIncome": false,
+                  "subLedgerId": 5,
+                  "receiptBase64": "$validJpegBase64"
+                }
+              ],
+              "expenseTemplates": [
+                { "name": "Trigger Failure Template", "defaultAmount": 250.0, "isIncome": false }
+              ]
+            }
+        """.trimIndent()
+
+        val result = failingRepo.restoreBackupWithDetails(backupJson, context)
+        assertFalse("Restore must report failure when mid-restore write throws", result.success)
+
+        // Verify ALL earlier writes in the same restore transaction were rolled back
+        val subLedgers = targetDb.subLedgerDao().getAllSubLedgersList()
+        assertEquals(1, subLedgers.size)
+        assertEquals("Baseline Ledger", subLedgers.first().name)
+        assertTrue(targetDb.transactionDao().getAllTransactionsList().isEmpty())
+        assertTrue(targetDb.expenseDao().getAllExpensesList().isEmpty())
+
+        // Verify newly staged receipt was deleted and existing receipt remains untouched
+        val remainingFiles = receiptDir.listFiles().orEmpty().map { it.name }
+        assertEquals(listOf("existing_keep.jpg"), remainingFiles)
+        assertTrue(existingReceipt.exists())
     }
 }

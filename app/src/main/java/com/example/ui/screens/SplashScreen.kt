@@ -16,9 +16,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,48 +89,15 @@ fun SplashScreenView() {
                 .alpha(alphaAnim)
                 .scale(scaleAnim)
         ) {
-            // Elevated Glassmorphic Logo Card
-            Box(
-                modifier = Modifier
-                    .size(118.dp)
-                    .shadow(
-                        elevation = 20.dp,
-                        shape = RoundedCornerShape(32.dp),
-                        spotColor = Color(0xFF38BDF8).copy(alpha = 0.35f),
-                        ambientColor = Color(0xFF10B981).copy(alpha = 0.25f)
-                    )
-                    .clip(RoundedCornerShape(32.dp))
-                    .background(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF1E293B),
-                                Color(0xFF0F172A)
-                            )
-                        )
-                    )
-                    .border(
-                        width = 1.5.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF38BDF8).copy(alpha = 0.6f),
-                                Color(0xFF10B981).copy(alpha = 0.4f),
-                                Color(0xFF1E293B).copy(alpha = 0.3f)
-                            )
-                        ),
-                        shape = RoundedCornerShape(32.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_premium_cashbook_logo_1789245672570),
-                    contentDescription = "Smart Cashbook Logo",
-                    modifier = Modifier
-                        .size(118.dp)
-                        .clip(RoundedCornerShape(32.dp))
-                )
-            }
+            // Minimalist floating ledger mark (matches system splash 1:1)
+            Image(
+                painter = painterResource(id = R.drawable.ic_brand_mark),
+                contentDescription = "Smart CashBook Logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(150.dp)
+            )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             // Premium Brand Title
             Text(

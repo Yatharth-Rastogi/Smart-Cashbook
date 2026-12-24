@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/img_premium_cashbook_logo_1789245672570"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M43.91,37.92Q44.55,36.40 46.20,36.40L54.82,36.40Q58.55,36.40 57.11,39.84L44.41,70.08Q43.77,71.60 42.12,71.60L33.50,71.60Q29.77,71.60 31.21,68.16Z" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M61.63,37.82Q62.23,36.40 63.77,36.40L67.54,36.40Q71.03,36.40 69.68,39.62L56.85,70.18Q56.25,71.60 54.71,71.60L50.94,71.60Q47.45,71.60 48.80,68.38Z" />
+    <path
+        android:fillColor="#059669"
+        android:pathData="M70.82,45.67Q71.35,44.40 72.73,44.40L75.10,44.40Q78.23,44.40 77.02,47.29L67.34,70.33Q66.81,71.60 65.43,71.60L63.06,71.60Q59.93,71.60 61.14,68.71Z" />
+</vector>

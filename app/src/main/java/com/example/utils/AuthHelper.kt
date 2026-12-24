@@ -178,8 +178,10 @@ object AuthHelper {
     suspend fun clearCredentialsAndSignOut(context: Context, auth: FirebaseAuth?) {
         withContext(NonCancellable) {
             try {
-                CredentialManager.create(context.applicationContext)
-                    .clearCredentialState(ClearCredentialStateRequest())
+                kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                    CredentialManager.create(context.applicationContext)
+                        .clearCredentialState(ClearCredentialStateRequest())
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {

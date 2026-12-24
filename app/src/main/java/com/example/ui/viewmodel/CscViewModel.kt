@@ -13,28 +13,55 @@ import com.example.data.models.ExpenseTemplate
 import com.example.data.models.ServiceTemplate
 import com.example.data.models.SubLedger
 import com.example.data.models.Transaction
+import com.example.data.repository.AccountSession
+import com.example.data.repository.CloudBackupTimeoutException
 import com.example.data.repository.CloudSyncManager
 import com.example.data.repository.CscRepository
+import com.example.data.repository.NoInternetException
 import com.example.data.repository.RestoreResult
+import com.example.data.repository.StaleAccountSessionException
 import com.example.utils.SecurityUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class DateFilterType {
     ALL, TODAY, YESTERDAY, THIS_WEEK, THIS_MONTH, THIS_YEAR, CUSTOM
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class CscViewModel(application: Application) : AndroidViewModel(application) {
+sealed class SignOutState {
+    data object Idle : SignOutState()
+    data object BackingUp : SignOutState()
+    data class BackupFailed(
+        val message: String,
+        val isOffline: Boolean = false
+    ) : SignOutState()
+}
 
-    private val cloudSyncManager = CloudSyncManager(application)
+@OptIn(ExperimentalCoroutinesApi::class)
+class CscViewModel internal constructor(
+    application: Application,
+    internal val cloudSyncManager: CloudSyncManager
+) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(application, CloudSyncManager(application))
+
     private val cloudBackupMutex = Mutex()
     private val cloudRestoreMutex = Mutex()
+    private var autoBackupJob: Job? = null
+    private var autoRestoreJob: Job? = null
+    private val manualRestoreActive = AtomicBoolean(false)
+    private val unsyncedRevisions = ConcurrentHashMap<String, AtomicLong>()
+
     private val globalPrefs = SecurityUtils.getGlobalPrefs(application)
     private val legacyPrefs = application.getSharedPreferences("csc_prefs", Context.MODE_PRIVATE)
 
@@ -43,6 +70,12 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
     val currentUserEmail: StateFlow<String?> = cloudSyncManager.currentUserEmail
     val syncStatus: StateFlow<String> = cloudSyncManager.syncStatus
     val lastSyncTime: StateFlow<Long?> = cloudSyncManager.lastSyncTime
+
+    private val _signOutState = MutableStateFlow<SignOutState>(SignOutState.Idle)
+    val signOutState: StateFlow<SignOutState> = _signOutState.asStateFlow()
+
+    private val _lastBackupNotice = MutableStateFlow<String?>(null)
+    val lastBackupNotice: StateFlow<String?> = _lastBackupNotice.asStateFlow()
 
     private val _authChoice = MutableStateFlow(loadInitialAuthChoice())
     val authChoice: StateFlow<String> = _authChoice.asStateFlow()
@@ -81,7 +114,8 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
             db.expenseDao(),
             db.expenseTemplateDao(),
             db.subLedgerDao(),
-            scopeKey = scopeKey
+            scopeKey = scopeKey,
+            database = db
         )
     }
 
@@ -91,6 +125,23 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
     private fun currentRepository(): CscRepository = createRepositoryForScope(currentScopeKey())
 
     private fun scopedPrefs() = SecurityUtils.getScopedPrefs(getApplication(), currentScopeKey())
+
+    private fun captureActiveCloudSession(): AccountSession? {
+        if (!cloudSyncManager.isLoggedIn.value || _authChoice.value != "google") return null
+        return cloudSyncManager.captureActiveSession()
+    }
+
+    private fun isSessionStillActive(session: AccountSession): Boolean =
+        _authChoice.value == "google" &&
+            cloudSyncManager.isLoggedIn.value &&
+            cloudSyncManager.isSessionActive(session)
+
+    private fun cancelBackgroundSyncJobs() {
+        autoBackupJob?.cancel()
+        autoBackupJob = null
+        autoRestoreJob?.cancel()
+        autoRestoreJob = null
+    }
 
     private val _isPinEnabled = MutableStateFlow(SecurityUtils.isPinEnabled(application))
     val isPinEnabled: StateFlow<Boolean> = _isPinEnabled.asStateFlow()
@@ -124,12 +175,24 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         SecurityUtils.migrateLegacySecurityPrefsIfNeeded(application)
-        loadScopedPreferences(activeScopeKey.value)
+        if (_authChoice.value == "none") {
+            _monthlyBudget.value = 0.0
+            _userDisplayName.value = "Admin"
+        } else {
+            loadScopedPreferences(activeScopeKey.value)
+        }
 
         // Reload scoped user preferences whenever the active user profile changes
         viewModelScope.launch {
             activeScopeKey.drop(1).collect { scope ->
-                loadScopedPreferences(scope)
+                cancelBackgroundSyncJobs()
+                _lastBackupNotice.value = null
+                if (_authChoice.value == "none") {
+                    _monthlyBudget.value = 0.0
+                    _userDisplayName.value = "Admin"
+                } else {
+                    loadScopedPreferences(scope)
+                }
                 txSearchQuery.value = ""
                 customerSearchQuery.value = ""
             }
@@ -140,12 +203,24 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
             combine(cloudSyncManager.isLoggedIn, activeScopeKey) { loggedIn, scope ->
                 loggedIn to scope
             }.collect { (loggedIn, scope) ->
-                if (loggedIn && scope != "guest") {
-                    val repo = createRepositoryForScope(scope)
-                    if (repo.isDatabaseEmpty()) {
-                        Log.d(TAG, "Local scoped database is empty. Checking cloud for backup...")
-                        val (success, _) = restoreFromCloudForScopeInternal(scope, onlyIfEmpty = true)
-                        Log.d(TAG, "Auto-restore completed: success=$success")
+                autoRestoreJob?.cancel()
+                autoRestoreJob = null
+                if (loggedIn && scope != "guest" && !manualRestoreActive.get()) {
+                    val session = captureActiveCloudSession() ?: return@collect
+                    if (session.scopeKey != scope) return@collect
+                    autoRestoreJob = viewModelScope.launch {
+                        try {
+                            val repo = createRepositoryForScope(session.scopeKey)
+                            if (repo.isDatabaseEmpty() && isSessionStillActive(session)) {
+                                Log.d(TAG, "Local scoped database is empty. Checking cloud for backup...")
+                                val (success, _) = restoreFromCloudForScopeInternal(session, onlyIfEmpty = true)
+                                Log.d(TAG, "Auto-restore completed: success=$success")
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Auto-restore failed", e)
+                        }
                     }
                 }
             }
@@ -254,7 +329,7 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
             .putFloat("monthly_budget", safeBudget.toFloat())
             .apply()
         _monthlyBudget.value = safeBudget
-        triggerAutomaticCloudBackup()
+        triggerAutomaticCloudBackup(scope)
     }
 
     fun updateAppTheme(theme: String) {
@@ -267,6 +342,13 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         val allowed = if (choice in setOf("none", "google", "guest")) choice else "none"
         globalPrefs.edit().putString("auth_choice", allowed).apply()
         _authChoice.value = allowed
+        if (allowed == "none") {
+            _monthlyBudget.value = 0.0
+            _userDisplayName.value = "Admin"
+        } else {
+            // Reload explicitly because transitioning "none" -> "guest" keeps activeScopeKey == "guest".
+            loadScopedPreferences(computeScopeKey(allowed, cloudSyncManager.currentAuthenticatedUid()))
+        }
     }
 
     fun setDisplayName(name: String) {
@@ -279,7 +361,7 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         )
         _userDisplayName.value = sanitized
         if (scope != "guest") {
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
@@ -445,37 +527,115 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private suspend fun performCloudBackupInternal(scopeKey: String = currentScopeKey()): Result<Unit> {
+    private suspend fun performCloudBackupInternal(session: AccountSession): Result<Unit> {
         return cloudBackupMutex.withLock {
-            if (!cloudSyncManager.isLoggedIn.value || _authChoice.value != "google" || scopeKey == "guest") {
-                return@withLock Result.failure(IllegalStateException("Not signed in with Google"))
+            if (!isSessionStillActive(session) || session.scopeKey == "guest") {
+                return@withLock Result.failure(
+                    StaleAccountSessionException("Active account changed before backup started.")
+                )
             }
-            val repo = createRepositoryForScope(scopeKey)
-            val prefs = SecurityUtils.getScopedPrefs(getApplication(), scopeKey)
-            val budget = prefs.getFloat("monthly_budget", _monthlyBudget.value.toFloat()).toDouble()
-            val displayName = SecurityUtils.getEncryptedString(prefs, "user_name") ?: _userDisplayName.value
+            val backupRevision = revisionFor(session.scopeKey).get()
+            val repo = createRepositoryForScope(session.scopeKey)
+            val prefs = SecurityUtils.getScopedPrefs(getApplication(), session.scopeKey)
+            // Always use neutral defaults so another account's in-memory state can never leak into a backup.
+            val budget = prefs.getFloat("monthly_budget", 0f).toDouble()
+            val displayName = SecurityUtils.getEncryptedString(prefs, "user_name")
+                ?.takeIf { it.isNotBlank() } ?: "Admin"
+            var receiptsOmitted = false
             var json = repo.exportBackupJson(
                 includeReceiptBase64 = true,
                 monthlyBudget = budget,
                 displayName = displayName
             )
             if (json.toByteArray(Charsets.UTF_8).size > SecurityUtils.MAX_CLOUD_BACKUP_BYTES) {
+                receiptsOmitted = true
                 json = repo.exportBackupJson(
                     includeReceiptBase64 = false,
                     monthlyBudget = budget,
                     displayName = displayName
                 )
+                val reducedSize = json.toByteArray(Charsets.UTF_8).size
+                if (reducedSize > SecurityUtils.MAX_CLOUD_BACKUP_BYTES) {
+                    val msg = "Backup exceeds 900 KB limit even without receipt images. Export an offline JSON backup instead."
+                    if (isSessionStillActive(session)) {
+                        _lastBackupNotice.value = msg
+                    }
+                    return@withLock Result.failure(IllegalArgumentException(msg))
+                }
             }
-            cloudSyncManager.backupToCloud(json)
+            if (!isSessionStillActive(session)) {
+                return@withLock Result.failure(
+                    StaleAccountSessionException("Active account changed before cloud upload.")
+                )
+            }
+            val uploadResult = cloudSyncManager.backupToCloud(
+                jsonContent = json,
+                expectedUid = session.uid,
+                expectedEpoch = session.epoch
+            )
+            if (uploadResult.isSuccess) {
+                markScopeSyncedIfUnchanged(session.scopeKey, backupRevision)
+                if (isSessionStillActive(session)) {
+                    _lastBackupNotice.value = if (receiptsOmitted) {
+                        "Receipt images were omitted from cloud backup to stay under 900 KB. Local receipt files are unchanged."
+                    } else {
+                        null
+                    }
+                }
+            }
+            uploadResult
         }
     }
 
-    private fun triggerAutomaticCloudBackup() {
-        viewModelScope.launch {
+    private fun revisionFor(scopeKey: String): AtomicLong =
+        unsyncedRevisions.getOrPut(scopeKey) { AtomicLong(0L) }
+
+    private fun markScopeDirty(scopeKey: String) {
+        if (scopeKey == "guest") return
+        revisionFor(scopeKey).incrementAndGet()
+        SecurityUtils.getScopedPrefs(getApplication(), scopeKey).edit()
+            .putBoolean(KEY_HAS_UNSYNCED_CHANGES, true)
+            .apply()
+    }
+
+    private fun markScopeSyncedIfUnchanged(scopeKey: String, expectedRevision: Long) {
+        if (scopeKey == "guest") return
+        if (revisionFor(scopeKey).get() == expectedRevision) {
+            SecurityUtils.getScopedPrefs(getApplication(), scopeKey).edit()
+                .putBoolean(KEY_HAS_UNSYNCED_CHANGES, false)
+                .apply()
+        }
+    }
+
+    internal fun hasUnsyncedChanges(scopeKey: String): Boolean {
+        if (scopeKey == "guest") return false
+        return SecurityUtils.getScopedPrefs(getApplication(), scopeKey)
+            .getBoolean(KEY_HAS_UNSYNCED_CHANGES, false)
+    }
+
+    private fun triggerAutomaticCloudBackup(expectedScope: String? = null) {
+        if (expectedScope != null && expectedScope != "guest") {
+            markScopeDirty(expectedScope)
+        }
+        val session = captureActiveCloudSession() ?: return
+        if (expectedScope != null && expectedScope != session.scopeKey) return
+        autoBackupJob?.cancel()
+        autoBackupJob = viewModelScope.launch {
             try {
-                if (cloudSyncManager.isLoggedIn.value && _authChoice.value == "google") {
-                    performCloudBackupInternal()
+                if (isSessionStillActive(session)) {
+                    val result = performCloudBackupInternal(session)
+                    if (result.isFailure) {
+                        val err = result.exceptionOrNull()
+                        if (err !is StaleAccountSessionException &&
+                            err !is NoInternetException &&
+                            err !is CloudBackupTimeoutException
+                        ) {
+                            Log.e(TAG, "Automatic backup to cloud failed", err)
+                        }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Automatic backup to cloud failed", e)
             }
@@ -495,13 +655,14 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         notes: String,
         date: Long = System.currentTimeMillis()
     ) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
             val safeCharged = sanitizeMoney(amountCharged)
             val safeCost = sanitizeMoney(serviceCost)
             val profit = safeCharged - safeCost
             val finalPaymentMode = paymentMode.trim().take(40).ifBlank { "Cash" }
 
-            currentRepository().insertTransaction(
+            createRepositoryForScope(scope).insertTransaction(
                 Transaction(
                     date = date,
                     customerName = customerName.trim().take(120),
@@ -514,15 +675,16 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
                     notes = notes.trim().take(500)
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun updateTransaction(transaction: Transaction) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
             val safeCharged = sanitizeMoney(transaction.amountCharged)
             val safeCost = sanitizeMoney(transaction.serviceCost)
-            currentRepository().updateTransaction(
+            createRepositoryForScope(scope).updateTransaction(
                 transaction.copy(
                     customerName = transaction.customerName.trim().take(120),
                     customerMobile = transaction.customerMobile.trim().take(30),
@@ -534,14 +696,15 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
                     notes = transaction.notes.trim().take(500)
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun deleteTransaction(transaction: Transaction) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().deleteTransaction(transaction)
-            triggerAutomaticCloudBackup()
+            createRepositoryForScope(scope).deleteTransaction(transaction)
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
@@ -556,10 +719,11 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         isIncome: Boolean = false,
         subLedgerId: Int? = null
     ) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
             val safePath = sanitizeReceiptPath(receiptPath)
             val receiptBase64 = safePath?.let { fileToBase64(it) }
-            currentRepository().insertExpense(
+            createRepositoryForScope(scope).insertExpense(
                 Expense(
                     date = date,
                     category = category.trim().take(120),
@@ -573,42 +737,46 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
                     subLedgerId = subLedgerId
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun addSubLedger(name: String, description: String = "") {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().insertSubLedger(
+            createRepositoryForScope(scope).insertSubLedger(
                 SubLedger(
                     name = name.trim().take(120),
                     description = description.trim().take(300)
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun updateSubLedger(subLedger: SubLedger) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().updateSubLedger(
+            createRepositoryForScope(scope).updateSubLedger(
                 subLedger.copy(
                     name = subLedger.name.trim().take(120),
                     description = subLedger.description.trim().take(300)
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun deleteSubLedger(subLedger: SubLedger) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().deleteSubLedger(subLedger)
-            triggerAutomaticCloudBackup()
+            createRepositoryForScope(scope).deleteSubLedger(subLedger)
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun updateExpense(expense: Expense) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
             val safePath = sanitizeReceiptPath(expense.receiptPath)
             val updatedExpense = if (safePath != null && expense.receiptBase64 == null) {
@@ -618,7 +786,7 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 expense.copy(receiptPath = safePath)
             }
-            currentRepository().updateExpense(
+            createRepositoryForScope(scope).updateExpense(
                 updatedExpense.copy(
                     category = updatedExpense.category.trim().take(120),
                     amount = sanitizeMoney(updatedExpense.amount),
@@ -626,7 +794,7 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
                     notes = updatedExpense.notes.trim().take(500)
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
@@ -701,8 +869,9 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addExpenseTemplate(name: String, amount: Double?, iconName: String?, paymentMode: String = "Cash", isIncome: Boolean = false) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().insertExpenseTemplate(
+            createRepositoryForScope(scope).insertExpenseTemplate(
                 ExpenseTemplate(
                     name = name.trim().take(120),
                     defaultAmount = amount?.let { sanitizeMoney(it) },
@@ -711,40 +880,43 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
                     isIncome = isIncome
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun updateExpenseTemplate(template: ExpenseTemplate) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().updateExpenseTemplate(
+            createRepositoryForScope(scope).updateExpenseTemplate(
                 template.copy(
                     name = template.name.trim().take(120),
                     defaultAmount = template.defaultAmount?.let { sanitizeMoney(it) },
                     defaultPaymentMode = template.defaultPaymentMode.trim().take(40).ifBlank { "Cash" }
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun deleteExpenseTemplate(template: ExpenseTemplate) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().deleteExpenseTemplate(template)
-            triggerAutomaticCloudBackup()
+            createRepositoryForScope(scope).deleteExpenseTemplate(template)
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun deleteExpense(expense: Expense) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().deleteExpense(expense)
-            triggerAutomaticCloudBackup()
+            createRepositoryForScope(scope).deleteExpense(expense)
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun clearAllData() {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            val scope = currentScopeKey()
             val repo = createRepositoryForScope(scope)
             repo.clearAllTransactions()
             repo.clearAllExpenses()
@@ -754,14 +926,17 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
             SecurityUtils.getScopedPrefs(getApplication(), scope).edit()
                 .putFloat("monthly_budget", 0f)
                 .apply()
-            _monthlyBudget.value = 0.0
-            triggerAutomaticCloudBackup()
+            if (scope == currentScopeKey()) {
+                _monthlyBudget.value = 0.0
+            }
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun addServiceTemplate(name: String, defaultCharge: Double, defaultCost: Double) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().insertTemplate(
+            createRepositoryForScope(scope).insertTemplate(
                 ServiceTemplate(
                     name = name.trim().take(120),
                     defaultCharge = sanitizeMoney(defaultCharge),
@@ -769,35 +944,38 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
                     isCustom = true
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun updateServiceTemplate(template: ServiceTemplate) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().updateTemplate(
+            createRepositoryForScope(scope).updateTemplate(
                 template.copy(
                     name = template.name.trim().take(120),
                     defaultCharge = sanitizeMoney(template.defaultCharge),
                     defaultCost = sanitizeMoney(template.defaultCost)
                 )
             )
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     fun deleteServiceTemplate(template: ServiceTemplate) {
+        val scope = currentScopeKey()
         viewModelScope.launch {
-            currentRepository().deleteTemplate(template)
-            triggerAutomaticCloudBackup()
+            createRepositoryForScope(scope).deleteTemplate(template)
+            triggerAutomaticCloudBackup(scope)
         }
     }
 
     suspend fun getBackupJson(): String {
         val scope = currentScopeKey()
         val prefs = SecurityUtils.getScopedPrefs(getApplication(), scope)
-        val budget = prefs.getFloat("monthly_budget", _monthlyBudget.value.toFloat()).toDouble()
-        val displayName = SecurityUtils.getEncryptedString(prefs, "user_name") ?: _userDisplayName.value
+        val budget = prefs.getFloat("monthly_budget", 0f).toDouble()
+        val displayName = SecurityUtils.getEncryptedString(prefs, "user_name")
+            ?.takeIf { it.isNotBlank() } ?: "Admin"
         return createRepositoryForScope(scope).exportBackupJson(
             includeReceiptBase64 = true,
             monthlyBudget = budget,
@@ -810,7 +988,7 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         val result = createRepositoryForScope(scope).restoreBackupWithDetails(jsonString, getApplication())
         if (result.success) {
             applyRestoredDetails(scope, result)
-            triggerAutomaticCloudBackup()
+            triggerAutomaticCloudBackup(scope)
         }
         return result.success
     }
@@ -837,22 +1015,36 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun restoreFromCloudForScopeInternal(
-        targetScope: String,
+        session: AccountSession,
         onlyIfEmpty: Boolean = false
     ): Pair<Boolean, String> = cloudRestoreMutex.withLock {
-        if (targetScope == "guest") {
+        if (session.scopeKey == "guest" || !isSessionStillActive(session)) {
             return@withLock false to "Sign in with Google to restore cloud data"
         }
-        val repo = createRepositoryForScope(targetScope)
-        if (onlyIfEmpty && !repo.isDatabaseEmpty()) {
+        val repo = createRepositoryForScope(session.scopeKey)
+        val wasEmptyBeforeRestore = repo.isDatabaseEmpty()
+        if (onlyIfEmpty && !wasEmptyBeforeRestore) {
             return@withLock true to "Local data already present"
         }
-        val result = cloudSyncManager.restoreFromCloud()
+        val restoreRevision = revisionFor(session.scopeKey).get()
+        val result = cloudSyncManager.restoreFromCloud(
+            expectedUid = session.uid,
+            expectedEpoch = session.epoch
+        )
         if (result.isSuccess) {
+            if (!isSessionStillActive(session)) {
+                return@withLock false to "Active account changed during restore. Stale cloud data was discarded."
+            }
             val json = result.getOrThrow()
             val restoreResult = repo.restoreBackupWithDetails(json, getApplication())
+            if (!isSessionStillActive(session)) {
+                return@withLock false to "Active account changed during restore."
+            }
             if (restoreResult.success) {
-                applyRestoredDetails(targetScope, restoreResult)
+                applyRestoredDetails(session.scopeKey, restoreResult)
+                if (wasEmptyBeforeRestore) {
+                    markScopeSyncedIfUnchanged(session.scopeKey, restoreRevision)
+                }
                 true to "Data successfully restored from cloud!"
             } else {
                 false to "Invalid backup data retrieved from cloud"
@@ -869,36 +1061,49 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (success: Boolean, message: String, isReturningUser: Boolean, restoreMessage: String?) -> Unit
     ) {
         viewModelScope.launch {
-            val signInResult = cloudSyncManager.signInWithGoogle(idToken)
-            if (signInResult.isFailure) {
-                onResult(
-                    false,
-                    signInResult.exceptionOrNull()?.localizedMessage ?: "Google Sign-In failed",
-                    false,
-                    null
-                )
-                return@launch
+            cancelBackgroundSyncJobs()
+            manualRestoreActive.set(true)
+            try {
+                val signInResult = cloudSyncManager.signInWithGoogle(idToken)
+                if (signInResult.isFailure) {
+                    onResult(
+                        false,
+                        signInResult.exceptionOrNull()?.localizedMessage ?: "Google Sign-In failed",
+                        false,
+                        null
+                    )
+                    return@launch
+                }
+
+                val session = cloudSyncManager.captureActiveSession()
+                if (session == null) {
+                    onResult(false, "Unable to verify signed-in Google account", false, null)
+                    return@launch
+                }
+
+                val targetScope = session.scopeKey
+                val seenBefore = hasLoggedInWithGoogleBefore(userEmail)
+                setLoggedInWithGoogleBefore(userEmail, true)
+
+                val sanitizedName = displayName.trim().take(30).ifEmpty { "Admin" }
+                val userPrefs = SecurityUtils.getScopedPrefs(getApplication(), targetScope)
+                val existingUserName = SecurityUtils.getEncryptedString(userPrefs, "user_name")
+                if (existingUserName.isNullOrBlank() || existingUserName.equals("Admin", ignoreCase = true)) {
+                    SecurityUtils.putEncryptedString(userPrefs, "user_name", sanitizedName)
+                }
+
+                _lastBackupNotice.value = null
+                _signOutState.value = SignOutState.Idle
+                globalPrefs.edit().putString("auth_choice", "google").apply()
+                _authChoice.value = "google"
+                loadScopedPreferences(targetScope)
+
+                val (restoreOk, restoreMsg) = restoreFromCloudForScopeInternal(session, onlyIfEmpty = false)
+                val isReturningUser = seenBefore || restoreOk
+                onResult(true, "Signed in successfully with Google!", isReturningUser, restoreMsg)
+            } finally {
+                manualRestoreActive.set(false)
             }
-
-            val uid = cloudSyncManager.currentAuthenticatedUid()
-            val targetScope = SecurityUtils.scopeIdForUser(uid)
-            val seenBefore = hasLoggedInWithGoogleBefore(userEmail)
-            setLoggedInWithGoogleBefore(userEmail, true)
-
-            val sanitizedName = displayName.trim().take(30).ifEmpty { "Admin" }
-            val userPrefs = SecurityUtils.getScopedPrefs(getApplication(), targetScope)
-            val existingUserName = SecurityUtils.getEncryptedString(userPrefs, "user_name")
-            if (existingUserName.isNullOrBlank() || existingUserName.equals("Admin", ignoreCase = true)) {
-                SecurityUtils.putEncryptedString(userPrefs, "user_name", sanitizedName)
-            }
-
-            globalPrefs.edit().putString("auth_choice", "google").apply()
-            _authChoice.value = "google"
-            loadScopedPreferences(targetScope)
-
-            val (restoreOk, restoreMsg) = restoreFromCloudForScopeInternal(targetScope, onlyIfEmpty = false)
-            val isReturningUser = seenBefore || restoreOk
-            onResult(true, "Signed in successfully with Google!", isReturningUser, restoreMsg)
         }
     }
 
@@ -913,35 +1118,102 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signOutFromCloud() {
+    fun signOutFromCloud(forceWithoutBackup: Boolean = false) {
+        if (!forceWithoutBackup && _signOutState.value is SignOutState.BackingUp) return
         viewModelScope.launch {
-            try {
-                if (cloudSyncManager.isLoggedIn.value && _authChoice.value == "google") {
-                    performCloudBackupInternal()
+            cancelBackgroundSyncJobs()
+            if (!forceWithoutBackup) {
+                val session = captureActiveCloudSession()
+                if (session != null && hasUnsyncedChanges(session.scopeKey)) {
+                    _signOutState.value = SignOutState.BackingUp
+                    val backupResult = try {
+                        performCloudBackupInternal(session)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                    if (backupResult.isFailure) {
+                        val error = backupResult.exceptionOrNull()
+                        val isOffline = error is NoInternetException || error is CloudBackupTimeoutException
+                        val reason = error?.localizedMessage
+                            ?.takeIf { it.isNotBlank() }
+                            ?: if (isOffline) {
+                                "No internet connection. Your data is safely saved on this device, but cloud backup could not be completed."
+                            } else {
+                                "Unable to back up your latest changes to the cloud."
+                            }
+                        if (!isOffline) {
+                            Log.e(TAG, "Final cloud backup before sign-out failed: $reason")
+                        }
+                        _signOutState.value = SignOutState.BackupFailed(
+                            message = reason,
+                            isOffline = isOffline
+                        )
+                        return@launch
+                    }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Final cloud backup before sign-out failed", e)
-            } finally {
-                cloudSyncManager.signOut()
-                globalPrefs.edit().putString("auth_choice", "none").apply()
-                _authChoice.value = "none"
-                _userDisplayName.value = "Admin"
-                _monthlyBudget.value = 0.0
-                txSearchQuery.value = ""
-                customerSearchQuery.value = ""
             }
+            completeSignOutCleanup()
+        }
+    }
+
+    fun retrySignOutBackup() {
+        signOutFromCloud(forceWithoutBackup = false)
+    }
+
+    fun dismissSignOutBackupDialog() {
+        if (_signOutState.value is SignOutState.BackupFailed) {
+            _signOutState.value = SignOutState.Idle
+        }
+    }
+
+    private suspend fun completeSignOutCleanup() {
+        cancelBackgroundSyncJobs()
+        // Transition to "none" first so activeScopeKey collectors keep signed-out memory state neutral.
+        globalPrefs.edit().putString("auth_choice", "none").apply()
+        _authChoice.value = "none"
+        _userDisplayName.value = "Admin"
+        _monthlyBudget.value = 0.0
+        _lastBackupNotice.value = null
+        txSearchQuery.value = ""
+        customerSearchQuery.value = ""
+        try {
+            cloudSyncManager.signOut()
+        } finally {
+            globalPrefs.edit().putString("auth_choice", "none").apply()
+            _authChoice.value = "none"
+            _userDisplayName.value = "Admin"
+            _monthlyBudget.value = 0.0
+            _lastBackupNotice.value = null
+            txSearchQuery.value = ""
+            customerSearchQuery.value = ""
+            _signOutState.value = SignOutState.Idle
         }
     }
 
     fun backupToCloud(onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             try {
-                val result = performCloudBackupInternal()
+                val session = captureActiveCloudSession()
+                if (session == null) {
+                    onResult(false, "Sign in with Google to back up to cloud")
+                    return@launch
+                }
+                val result = performCloudBackupInternal(session)
                 if (result.isSuccess) {
-                    onResult(true, "Data successfully backed up to remote cloud!")
+                    val notice = _lastBackupNotice.value
+                    val msg = if (!notice.isNullOrBlank()) {
+                        "Backup saved. $notice"
+                    } else {
+                        "Data successfully backed up to remote cloud!"
+                    }
+                    onResult(true, msg)
                 } else {
                     onResult(false, result.exceptionOrNull()?.localizedMessage ?: "Backup failed")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onResult(false, e.localizedMessage ?: "Failed to generate backup")
             }
@@ -951,9 +1223,15 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreFromCloud(onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             try {
-                val scope = currentScopeKey()
-                val (success, msg) = restoreFromCloudForScopeInternal(scope, onlyIfEmpty = false)
+                val session = captureActiveCloudSession()
+                if (session == null) {
+                    onResult(false, "Sign in with Google to restore cloud data")
+                    return@launch
+                }
+                val (success, msg) = restoreFromCloudForScopeInternal(session, onlyIfEmpty = false)
                 onResult(success, msg)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onResult(false, e.localizedMessage ?: "An error occurred during restore")
             }
@@ -962,6 +1240,7 @@ class CscViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "CscViewModel"
+        internal const val KEY_HAS_UNSYNCED_CHANGES = "has_unsynced_changes"
     }
 }
 

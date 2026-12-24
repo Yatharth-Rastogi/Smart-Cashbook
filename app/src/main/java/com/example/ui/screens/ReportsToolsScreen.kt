@@ -45,6 +45,7 @@ import android.util.Log
 import com.example.R
 import androidx.core.content.FileProvider
 import com.example.ui.viewmodel.CscViewModel
+import com.example.ui.viewmodel.SignOutState
 import com.example.utils.AuthHelper
 import com.example.utils.SecurityUtils
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,8 @@ fun ReportsToolsScreen(
     val currentUserEmail by viewModel.currentUserEmail.collectAsState()
     val syncStatus by viewModel.syncStatus.collectAsState()
     val lastSyncTime by viewModel.lastSyncTime.collectAsState()
+    val signOutState by viewModel.signOutState.collectAsState()
+    val lastBackupNotice by viewModel.lastBackupNotice.collectAsState()
 
     var showConfigWarningDialog by remember { mutableStateOf(false) }
     var isSigningIn by remember { mutableStateOf(false) }
@@ -561,12 +564,29 @@ fun ReportsToolsScreen(
                                 )
                             }
 
+                            val isBackingUpForSignOut = signOutState is SignOutState.BackingUp
                             TextButton(
                                 onClick = {
                                     viewModel.signOutFromCloud()
-                                }
+                                },
+                                enabled = !isBackingUpForSignOut,
+                                modifier = Modifier.testTag("sign_out_button")
                             ) {
-                                Text("Sign Out", fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.error)
+                                if (isBackingUpForSignOut) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Backing Up...",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text("Sign Out", fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
 
@@ -590,7 +610,7 @@ fun ReportsToolsScreen(
                                     text = "Sync Status: $syncStatus",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
@@ -599,17 +619,43 @@ fun ReportsToolsScreen(
                                         "Last Synced: " + SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(it))
                                     } ?: "Never Synced to Cloud",
                                     fontSize = 11.sp,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            val isSyncIssue = syncStatus.contains("offline", ignoreCase = true) ||
+                                syncStatus.contains("failed", ignoreCase = true) ||
+                                syncStatus.contains("timed out", ignoreCase = true)
                             Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = if (lastSyncTime != null) Color(0xFF10B981) else MaterialTheme.colorScheme.outline,
+                                imageVector = if (isSyncIssue) Icons.Default.Warning else Icons.Default.CheckCircle,
+                                contentDescription = if (isSyncIssue) "Cloud sync unavailable" else "Cloud sync status",
+                                tint = when {
+                                    isSyncIssue -> MaterialTheme.colorScheme.error
+                                    lastSyncTime != null -> Color(0xFF10B981)
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+
+                        if (!lastBackupNotice.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(10.dp)
+                                    .testTag("cloud_backup_notice")
+                            ) {
+                                Text(
+                                    text = lastBackupNotice.orEmpty(),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
                         }
 
                         Text(
@@ -1329,6 +1375,103 @@ fun ReportsToolsScreen(
                     onClick = { showConfigWarningDialog = false }
                 ) {
                     Text("Got It")
+                }
+            }
+        )
+    }
+
+    val backupFailedState = signOutState as? SignOutState.BackupFailed
+    if (backupFailedState != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissSignOutBackupDialog() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (backupFailedState.isOffline) {
+                        "No Internet Connection"
+                    } else {
+                        "Cloud Backup Failed"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (backupFailedState.isOffline) {
+                            "You have unsynced changes saved on this device. Connect to Wi-Fi or mobile data to back them up before signing out."
+                        } else {
+                            "Your unsynced changes are saved on this device, but couldn't be backed up to the cloud right now."
+                        },
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!backupFailedState.isOffline) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = backupFailedState.message,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = "If you sign out now, they'll sync the next time you sign in with internet.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.retrySignOutBackup() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("retry_signout_backup_button")
+                    ) {
+                        Text("Retry & Sign Out", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.signOutFromCloud(forceWithoutBackup = true) },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signout_anyway_button")
+                    ) {
+                        Text("Sign Out Anyway", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(
+                        onClick = { viewModel.dismissSignOutBackupDialog() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cancel_signout_button")
+                    ) {
+                        Text("Cancel")
+                    }
                 }
             }
         )

@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -109,15 +110,20 @@ fun WelcomeScreen(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF1F2937)),
+                            .background(Color(0xFF090D16))
+                            .border(
+                                BorderStroke(1.dp, Color(0xFF1E293B)),
+                                RoundedCornerShape(14.dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_premium_cashbook_logo_1789245672570),
-                            contentDescription = "Smart Cashbook Logo",
+                            painter = painterResource(id = R.drawable.ic_brand_mark),
+                            contentDescription = "Smart CashBook Logo",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .fillMaxSize()
+                                .padding(8.dp)
                         )
                     }
 

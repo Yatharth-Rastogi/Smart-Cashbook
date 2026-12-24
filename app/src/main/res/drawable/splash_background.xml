@@ -1,12 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Solid background color to prevent initial grey/white flash -->
+    <!-- Deep obsidian brand canvas (matches SplashScreenView 1:1) -->
     <item android:drawable="@color/splash_background" />
 
-    <!-- Centered App Icon shown instantly on startup -->
+    <!-- Subtle ambient radial glow matching Compose SplashScreen -->
     <item
-        android:width="88dp"
-        android:height="88dp"
+        android:width="320dp"
+        android:height="320dp"
+        android:gravity="center">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="160dp"
+                android:startColor="#301E3A8A"
+                android:centerColor="#14065F46"
+                android:endColor="#00090D16" />
+        </shape>
+    </item>
+
+    <!-- Minimalist vector brand mark (1:1 match with Compose SplashScreen & Android 12+ splash) -->
+    <item
+        android:width="150dp"
+        android:height="150dp"
         android:gravity="center"
-        android:drawable="@drawable/img_premium_cashbook_logo_1789245672570" />
+        android:drawable="@drawable/ic_brand_mark" />
 </layer-list>
