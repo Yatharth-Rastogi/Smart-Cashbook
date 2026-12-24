@@ -1047,7 +1047,7 @@ class CscViewModel internal constructor(
                 }
                 true to "Data successfully restored from cloud!"
             } else {
-                false to "Invalid backup data retrieved from cloud"
+                false to (restoreResult.errorMessage ?: "Invalid backup data retrieved from cloud")
             }
         } else {
             false to (result.exceptionOrNull()?.localizedMessage ?: "Restore failed")

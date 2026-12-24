@@ -349,4 +349,149 @@ class CloudBackupRestoreTest {
         assertEquals(listOf("existing_keep.jpg"), remainingFiles)
         assertTrue(existingReceipt.exists())
     }
+
+    @Test
+    fun `restore deletes unreferenced staged receipts for duplicate expenses while keeping new and existing receipts`() = runBlocking {
+        val scope = "user_dup_receipt_cleanup"
+        val receiptDir = SecurityUtils.getUserReceiptDir(context, scope)
+        receiptDir.mkdirs()
+        receiptDir.listFiles().orEmpty().forEach { it.delete() }
+
+        val existingReceipt = File(receiptDir, "existing_keep.jpg")
+        existingReceipt.writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3))
+
+        val repo = CscRepository(
+            targetDb.serviceTemplateDao(),
+            targetDb.transactionDao(),
+            targetDb.expenseDao(),
+            targetDb.expenseTemplateDao(),
+            targetDb.subLedgerDao(),
+            scopeKey = scope,
+            database = targetDb
+        )
+
+        // Seed an expense that will collide as a duplicate during restore
+        repo.insertExpense(
+            Expense(
+                date = 1700000100000L,
+                category = "Rent",
+                amount = 5000.0,
+                paymentMode = "Cash",
+                notes = "Already local",
+                receiptPath = existingReceipt.absolutePath,
+                isIncome = false,
+                subLedgerId = null
+            )
+        )
+
+        val validJpegBase64 = Base64.encodeToString(
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10, 0x4A, 0x46),
+            Base64.NO_WRAP
+        )
+        val backupJson = """
+            {
+              "version": 4,
+              "expenses": [
+                {
+                  "date": 1700000100000,
+                  "category": "Rent",
+                  "amount": 5000.0,
+                  "paymentMode": "Cash",
+                  "notes": "Duplicate should discard staged receipt",
+                  "isIncome": false,
+                  "receiptBase64": "$validJpegBase64"
+                },
+                {
+                  "date": 1700000200000,
+                  "category": "Supplies",
+                  "amount": 750.0,
+                  "paymentMode": "Online",
+                  "notes": "New expense should keep staged receipt",
+                  "isIncome": false,
+                  "receiptBase64": "$validJpegBase64"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = repo.restoreBackupWithDetails(backupJson, context)
+        assertTrue(result.success)
+
+        val expenses = repo.allExpenses.first()
+        assertEquals(2, expenses.size)
+        val supplies = expenses.first { it.category == "Supplies" }
+        assertNotNull(supplies.receiptPath)
+        assertTrue("New expense receipt must exist", File(supplies.receiptPath!!).exists())
+        assertTrue("Pre-existing receipt must never be deleted", existingReceipt.exists())
+
+        val remainingFiles = receiptDir.listFiles().orEmpty().map { it.absolutePath }.toSet()
+        assertEquals(
+            "Duplicate expense staged receipt must be deleted after commit",
+            setOf(existingReceipt.absolutePath, supplies.receiptPath!!),
+            remainingFiles
+        )
+    }
+
+    @Test
+    fun `restore rejects missing or corrupt timestamps amounts and empty required fields with error message`() = runBlocking {
+        val invalidCases = listOf(
+            "missing timestamp" to """{"version":4,"expenses":[{"category":"Food","amount":120.0,"isIncome":false}]}""",
+            "invalid isoTimestamp" to """{"version":4,"expenses":[{"category":"Food","amount":120.0,"isoTimestamp":"2026-13-45T99:00:00"}]}""",
+            "missing expense amount" to """{"version":4,"expenses":[{"date":1700000100000,"category":"Food","isIncome":false}]}""",
+            "missing tx amountCharged" to """{"version":4,"transactions":[{"date":1700000100000,"serviceName":"Print","serviceCost":10.0}]}""",
+            "empty expense category" to """{"version":4,"expenses":[{"date":1700000100000,"category":"   ","amount":50.0}]}""",
+            "empty tx serviceName" to """{"version":4,"transactions":[{"date":1700000100000,"serviceName":"","amountCharged":50.0,"serviceCost":10.0}]}""",
+            "empty subLedger name" to """{"version":4,"subLedgers":[{"id":1,"name":""}]}""",
+            "empty template name" to """{"version":4,"templates":[{"name":"","defaultCharge":100.0,"defaultCost":20.0}]}""",
+            "missing template charge" to """{"version":4,"templates":[{"name":"Scan","defaultCost":5.0}]}""",
+            "unrecognized entryType" to """{"version":4,"expenses":[{"date":1700000100000,"category":"Other","amount":10.0,"entryType":"banana"}]}"""
+        )
+
+        invalidCases.forEach { (label, json) ->
+            val result = targetRepo.restoreBackupWithDetails(json, context)
+            assertFalse("Case '$label' must fail validation", result.success)
+            assertTrue("Case '$label' must return a useful errorMessage", !result.errorMessage.isNullOrBlank())
+        }
+
+        assertTrue(targetRepo.isDatabaseEmpty())
+    }
+
+    @Test
+    fun `restore supports valid v3 isoTimestamp and dateStr formats without substituting current date`() = runBlocking {
+        val v3Json = """
+            {
+              "version": 3,
+              "expenses": [
+                {
+                  "isoTimestamp": "2024-05-10T14:30:00",
+                  "category": "Electricity",
+                  "amount": 1200.0,
+                  "paymentMode": "Online",
+                  "entryType": "expense"
+                }
+              ],
+              "transactions": [
+                {
+                  "dateStr": "2024-05-11",
+                  "timeStr": "09:15",
+                  "customerName": "Priya",
+                  "customerMobile": "9876543210",
+                  "serviceName": "Xerox",
+                  "amountCharged": 50.0,
+                  "serviceCost": 10.0,
+                  "paymentMode": "Cash"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = targetRepo.restoreBackupWithDetails(v3Json, context)
+        assertTrue(result.success)
+
+        val exp = targetRepo.allExpenses.first().single()
+        val tx = targetRepo.allTransactions.first().single()
+        assertEquals("2024-05-10", exp.formattedDate)
+        assertEquals("2024-05-11", tx.formattedDate)
+        assertEquals(40.0, tx.profit, 0.01)
+    }
 }

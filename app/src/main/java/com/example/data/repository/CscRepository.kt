@@ -31,7 +31,8 @@ import java.util.UUID
 data class RestoreResult(
     val success: Boolean,
     val monthlyBudget: Double? = null,
-    val displayName: String? = null
+    val displayName: String? = null,
+    val errorMessage: String? = null
 )
 
 private data class ParsedSubLedger(
@@ -272,6 +273,15 @@ class CscRepository(
         return raw
     }
 
+    private fun requireOptionalBoolean(obj: JSONObject, key: String, defaultValue: Boolean): Boolean {
+        if (!obj.has(key) || obj.isNull(key)) return defaultValue
+        val raw = obj.opt(key)
+        return when (raw) {
+            is Boolean -> raw
+            else -> throw IllegalArgumentException("Field '$key' must be a boolean")
+        }
+    }
+
     private fun deleteStagedFiles(files: List<File>) {
         files.forEach { file ->
             try {
@@ -279,14 +289,17 @@ class CscRepository(
                     file.delete()
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to remove staged receipt file after rollback", e)
+                Log.w(TAG, "Failed to remove staged receipt file", e)
             }
         }
     }
 
     suspend fun restoreBackupWithDetails(jsonString: String, context: Context): RestoreResult = restoreMutex.withLock {
-        if (jsonString.isBlank() || jsonString.toByteArray(Charsets.UTF_8).size > SecurityUtils.MAX_LOCAL_BACKUP_BYTES) {
-            return@withLock RestoreResult(false)
+        if (jsonString.isBlank()) {
+            return@withLock RestoreResult(false, errorMessage = "Backup content is empty.")
+        }
+        if (jsonString.toByteArray(Charsets.UTF_8).size > SecurityUtils.MAX_LOCAL_BACKUP_BYTES) {
+            return@withLock RestoreResult(false, errorMessage = "Backup file exceeds the 10 MB safety limit.")
         }
 
         val stagedReceiptFiles = mutableListOf<File>()
@@ -300,7 +313,16 @@ class CscRepository(
                 root.has("subLedgers") ||
                 root.has("monthlyBudget") ||
                 root.has("monthly_budget")
-            if (!hasRecognizedSection) return@withLock RestoreResult(false)
+            if (!hasRecognizedSection) {
+                return@withLock RestoreResult(false, errorMessage = "Backup does not contain any recognized sections.")
+            }
+
+            if (root.has("version") && !root.isNull("version")) {
+                val rawVersion = root.opt("version")
+                if (rawVersion !is Number || rawVersion.toInt() < 1) {
+                    throw IllegalArgumentException("Field 'version' must be a positive number")
+                }
+            }
 
             val restoredMonthlyBudget: Double? = when {
                 root.has("monthlyBudget") && !root.isNull("monthlyBudget") ->
@@ -332,17 +354,23 @@ class CscRepository(
                     val obj = elem as? JSONObject
                         ?: throw IllegalArgumentException("subLedgers[$i] must be a JSON object")
                     val name = requireOptionalString(obj, "name")?.trim()?.take(120).orEmpty()
-                    if (name.isEmpty()) continue
+                    if (name.isEmpty()) {
+                        throw IllegalArgumentException("subLedgers[$i].name must not be empty")
+                    }
                     val oldId = if (obj.has("id") && !obj.isNull("id")) {
                         val rawId = obj.opt("id")
-                        if (rawId !is Number) throw IllegalArgumentException("subLedgers[$i].id must be numeric")
-                        rawId.toInt().takeIf { it > 0 }
+                        if (rawId !is Number || rawId.toInt() <= 0) {
+                            throw IllegalArgumentException("subLedgers[$i].id must be a positive integer")
+                        }
+                        rawId.toInt()
                     } else null
                     val description = requireOptionalString(obj, "description")?.trim()?.take(300).orEmpty()
                     val createdDate = if (obj.has("createdDate") && !obj.isNull("createdDate")) {
                         val rawCreated = obj.opt("createdDate")
-                        if (rawCreated !is Number) throw IllegalArgumentException("subLedgers[$i].createdDate must be numeric")
-                        rawCreated.toLong().let { if (it > 0L) it else System.currentTimeMillis() }
+                        if (rawCreated !is Number || !rawCreated.toDouble().isFinite() || rawCreated.toLong() <= 0L) {
+                            throw IllegalArgumentException("subLedgers[$i].createdDate must be a positive timestamp")
+                        }
+                        rawCreated.toLong()
                     } else System.currentTimeMillis()
 
                     parsedSubLedgers.add(
@@ -362,14 +390,18 @@ class CscRepository(
             if (templatesArr != null) {
                 for (i in 0 until templatesArr.length()) {
                     val elem = templatesArr.opt(i)
-                    if (elem == null || elem == JSONObject.NULL) continue
+                    if (elem == null || elem == JSONObject.NULL) {
+                        throw IllegalArgumentException("templates[$i] must not be null")
+                    }
                     val obj = elem as? JSONObject
                         ?: throw IllegalArgumentException("templates[$i] must be a JSON object")
                     val name = requireOptionalString(obj, "name")?.trim()?.take(120).orEmpty()
-                    if (name.isEmpty()) continue
-                    val defaultCharge = requireFiniteNonNegativeNumber(obj, "defaultCharge", 0.0)
-                    val defaultCost = requireFiniteNonNegativeNumber(obj, "defaultCost", 0.0)
-                    val isCustom = obj.optBoolean("isCustom", true)
+                    if (name.isEmpty()) {
+                        throw IllegalArgumentException("templates[$i].name must not be empty")
+                    }
+                    val defaultCharge = requireFiniteNonNegativeNumber(obj, "defaultCharge")
+                    val defaultCost = requireFiniteNonNegativeNumber(obj, "defaultCost")
+                    val isCustom = requireOptionalBoolean(obj, "isCustom", defaultValue = true)
                     parsedTemplates.add(
                         ServiceTemplate(
                             name = name,
@@ -385,19 +417,26 @@ class CscRepository(
             if (txArr != null) {
                 for (i in 0 until txArr.length()) {
                     val elem = txArr.opt(i)
-                    if (elem == null || elem == JSONObject.NULL) continue
+                    if (elem == null || elem == JSONObject.NULL) {
+                        throw IllegalArgumentException("transactions[$i] must not be null")
+                    }
                     val obj = elem as? JSONObject
                         ?: throw IllegalArgumentException("transactions[$i] must be a JSON object")
                     val serviceName = requireOptionalString(obj, "serviceName")?.trim()?.take(120).orEmpty()
-                    if (serviceName.isEmpty()) continue
-                    val date = parseTimestamp(obj)
+                    if (serviceName.isEmpty()) {
+                        throw IllegalArgumentException("transactions[$i].serviceName must not be empty")
+                    }
+                    val date = parseTimestamp(obj, "transactions[$i]")
                     val customerName = requireOptionalString(obj, "customerName")?.trim()?.take(120).orEmpty()
                     val customerMobile = requireOptionalString(obj, "customerMobile")?.trim()?.take(30).orEmpty()
-                    val amountCharged = requireFiniteNonNegativeNumber(obj, "amountCharged", 0.0)
-                    val serviceCost = requireFiniteNonNegativeNumber(obj, "serviceCost", 0.0)
+                    val amountCharged = requireFiniteNonNegativeNumber(obj, "amountCharged")
+                    val serviceCost = requireFiniteNonNegativeNumber(obj, "serviceCost")
                     val rawProfit = if (obj.has("profit") && !obj.isNull("profit")) {
                         val p = obj.opt("profit")
-                        if (p is Number && p.toDouble().isFinite()) p.toDouble() else (amountCharged - serviceCost)
+                        if (p !is Number || !p.toDouble().isFinite()) {
+                            throw IllegalArgumentException("transactions[$i].profit must be a finite number")
+                        }
+                        p.toDouble()
                     } else (amountCharged - serviceCost)
                     val paymentMode = requireOptionalString(obj, "paymentMode")?.trim()?.take(40)?.ifEmpty { "Cash" } ?: "Cash"
                     val notes = requireOptionalString(obj, "notes")?.trim()?.take(500).orEmpty()
@@ -422,20 +461,26 @@ class CscRepository(
             if (expArr != null) {
                 for (i in 0 until expArr.length()) {
                     val elem = expArr.opt(i)
-                    if (elem == null || elem == JSONObject.NULL) continue
+                    if (elem == null || elem == JSONObject.NULL) {
+                        throw IllegalArgumentException("expenses[$i] must not be null")
+                    }
                     val obj = elem as? JSONObject
                         ?: throw IllegalArgumentException("expenses[$i] must be a JSON object")
                     val category = requireOptionalString(obj, "category")?.trim()?.take(120).orEmpty()
-                    if (category.isEmpty()) continue
-                    val date = parseTimestamp(obj)
-                    val amount = requireFiniteNonNegativeNumber(obj, "amount", 0.0)
+                    if (category.isEmpty()) {
+                        throw IllegalArgumentException("expenses[$i].category must not be empty")
+                    }
+                    val date = parseTimestamp(obj, "expenses[$i]")
+                    val amount = requireFiniteNonNegativeNumber(obj, "amount")
                     val paymentMode = requireOptionalString(obj, "paymentMode")?.trim()?.take(40)?.ifEmpty { "Cash" } ?: "Cash"
                     val notes = requireOptionalString(obj, "notes")?.trim()?.take(500).orEmpty()
-                    val isIncome = parseIsIncome(obj)
+                    val isIncome = parseIsIncome(obj, "expenses[$i]")
                     val rawSubLedgerId = if (obj.has("subLedgerId") && !obj.isNull("subLedgerId")) {
                         val rawId = obj.opt("subLedgerId")
-                        if (rawId !is Number) throw IllegalArgumentException("expenses[$i].subLedgerId must be numeric")
-                        rawId.toInt().takeIf { it > 0 }
+                        if (rawId !is Number || rawId.toInt() <= 0) {
+                            throw IllegalArgumentException("expenses[$i].subLedgerId must be a positive integer")
+                        }
+                        rawId.toInt()
                     } else null
                     val rawSubLedgerName = requireOptionalString(obj, "subLedgerName")
                         ?.trim()
@@ -470,17 +515,21 @@ class CscRepository(
             if (expTempArr != null) {
                 for (i in 0 until expTempArr.length()) {
                     val elem = expTempArr.opt(i)
-                    if (elem == null || elem == JSONObject.NULL) continue
+                    if (elem == null || elem == JSONObject.NULL) {
+                        throw IllegalArgumentException("expenseTemplates[$i] must not be null")
+                    }
                     val obj = elem as? JSONObject
                         ?: throw IllegalArgumentException("expenseTemplates[$i] must be a JSON object")
                     val name = requireOptionalString(obj, "name")?.trim()?.take(120).orEmpty()
-                    if (name.isEmpty()) continue
+                    if (name.isEmpty()) {
+                        throw IllegalArgumentException("expenseTemplates[$i].name must not be empty")
+                    }
                     val defaultAmount = if (obj.has("defaultAmount") && !obj.isNull("defaultAmount")) {
                         requireFiniteNonNegativeNumber(obj, "defaultAmount")
                     } else null
                     val iconName = requireOptionalString(obj, "iconName")?.trim()?.take(60)?.ifEmpty { null }
                     val defaultPaymentMode = requireOptionalString(obj, "defaultPaymentMode")?.trim()?.take(40)?.ifEmpty { "Cash" } ?: "Cash"
-                    val isIncome = parseIsIncome(obj)
+                    val isIncome = parseIsIncome(obj, "expenseTemplates[$i]")
 
                     parsedExpenseTemplates.add(
                         ExpenseTemplate(
@@ -531,7 +580,9 @@ class CscRepository(
             }
 
             // Phase 3: Apply all database changes atomically inside a single Room transaction
-            runInTransactionIfAvailable {
+            // and track which staged receipt files are actually referenced by newly inserted expenses.
+            val referencedStagedPaths = runInTransactionIfAvailable {
+                val insertedReceiptPaths = mutableSetOf<String>()
                 val oldIdToNewSubLedgerId = mutableMapOf<Int, Int>()
                 val nameLowerToSubLedgerId = mutableMapOf<String, Int>()
                 subLedgerDao.getAllSubLedgersList().forEach { existingSl ->
@@ -608,6 +659,7 @@ class CscRepository(
                         if (!existingKeys.contains(restoredKey)) {
                             toInsert.add(resolvedExpense)
                             existingKeys.add(restoredKey)
+                            resolvedExpense.receiptPath?.let { insertedReceiptPaths.add(it) }
                         }
                     }
                     if (toInsert.isNotEmpty()) {
@@ -638,6 +690,14 @@ class CscRepository(
                         expenseTemplateDao.insertExpenseTemplates(toInsert)
                     }
                 }
+                insertedReceiptPaths
+            }
+
+            // Remove staged receipt files that were NOT referenced because their expenses were duplicates.
+            // Pre-existing receipt files are never included in stagedReceiptFiles and are never deleted.
+            val unreferencedStagedFiles = stagedReceiptFiles.filter { it.absolutePath !in referencedStagedPaths }
+            if (unreferencedStagedFiles.isNotEmpty()) {
+                deleteStagedFiles(unreferencedStagedFiles)
             }
 
             RestoreResult(
@@ -645,72 +705,110 @@ class CscRepository(
                 monthlyBudget = restoredMonthlyBudget,
                 displayName = restoredDisplayName
             )
+        } catch (e: IllegalArgumentException) {
+            deleteStagedFiles(stagedReceiptFiles)
+            Log.w(TAG, "Backup validation failed: ${e.message}")
+            RestoreResult(false, errorMessage = e.message ?: "Backup validation failed.")
         } catch (e: Exception) {
             deleteStagedFiles(stagedReceiptFiles)
             Log.e(TAG, "Failed to restore backup JSON; changes rolled back", e)
-            RestoreResult(false)
+            RestoreResult(false, errorMessage = e.message ?: "Failed to restore backup data.")
         }
     }
 
-    private fun parseIsIncome(obj: JSONObject): Boolean {
+    private fun parseIsIncome(obj: JSONObject, recordLabel: String): Boolean {
         for (key in listOf("isIncome", "is_income", "income")) {
             if (obj.has(key) && !obj.isNull(key)) {
-                when (val raw = obj.opt(key)) {
-                    is Boolean -> return raw
-                    is Number -> return raw.toInt() != 0
-                    is String -> {
-                        val norm = raw.trim().lowercase(Locale.ROOT)
-                        if (norm == "true" || norm == "1" || norm == "yes" || norm == "income") return true
-                        if (norm == "false" || norm == "0" || norm == "no" || norm == "expense") return false
+                return when (val raw = obj.opt(key)) {
+                    is Boolean -> raw
+                    is Number -> when (raw.toInt()) {
+                        0 -> false
+                        1 -> true
+                        else -> throw IllegalArgumentException("$recordLabel.$key must be boolean or 0/1")
                     }
+                    is String -> {
+                        when (raw.trim().lowercase(Locale.ROOT)) {
+                            "true", "1", "yes", "income" -> true
+                            "false", "0", "no", "expense" -> false
+                            else -> throw IllegalArgumentException("$recordLabel.$key has unrecognized value")
+                        }
+                    }
+                    else -> throw IllegalArgumentException("$recordLabel.$key must be boolean")
                 }
             }
         }
         for (typeKey in listOf("entryType", "type")) {
             if (obj.has(typeKey) && !obj.isNull(typeKey)) {
-                val typeVal = obj.optString(typeKey, "").trim().lowercase(Locale.ROOT)
-                if (typeVal == "income" || typeVal == "credit") return true
-                if (typeVal == "expense" || typeVal == "debit") return false
+                val raw = obj.opt(typeKey)
+                if (raw !is String) {
+                    throw IllegalArgumentException("$recordLabel.$typeKey must be a string")
+                }
+                return when (raw.trim().lowercase(Locale.ROOT)) {
+                    "income", "credit" -> true
+                    "expense", "debit" -> false
+                    else -> throw IllegalArgumentException("$recordLabel.$typeKey has unrecognized value")
+                }
             }
         }
         return false
     }
 
-    private fun sanitizeAmount(value: Double): Double {
-        return if (value.isFinite() && value >= 0.0) value else 0.0
-    }
+    private fun parseTimestamp(obj: JSONObject, recordLabel: String): Long {
+        if (obj.has("date") && !obj.isNull("date")) {
+            val rawDate = obj.opt("date")
+            if (rawDate !is Number || !rawDate.toDouble().isFinite() || rawDate.toLong() <= 0L) {
+                throw IllegalArgumentException("$recordLabel.date must be a positive timestamp")
+            }
+            return rawDate.toLong()
+        }
 
-    private fun parseTimestamp(obj: JSONObject): Long {
-        val directDate = obj.optLong("date", 0L)
-        if (directDate > 0L) return directDate
+        if (obj.has("createdAt") && !obj.isNull("createdAt")) {
+            val rawCreated = obj.opt("createdAt")
+            if (rawCreated !is Number || !rawCreated.toDouble().isFinite() || rawCreated.toLong() <= 0L) {
+                throw IllegalArgumentException("$recordLabel.createdAt must be a positive timestamp")
+            }
+            return rawCreated.toLong()
+        }
 
-        val createdAt = obj.optLong("createdAt", 0L)
-        if (createdAt > 0L) return createdAt
-
-        val iso = if (obj.isNull("isoTimestamp")) "" else obj.optString("isoTimestamp", "")
+        val iso = requireOptionalString(obj, "isoTimestamp")?.trim().orEmpty()
         if (iso.isNotEmpty()) {
-            try {
-                val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
-                val parsed = sdf.parse(iso)
-                if (parsed != null) return parsed.time
-            } catch (_: Exception) {
+            val isoPatterns = listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mm:ss"
+            )
+            for (pattern in isoPatterns) {
+                try {
+                    val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                        isLenient = false
+                        if (pattern.endsWith("'Z'")) {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }
+                    }
+                    val parsed = sdf.parse(iso)
+                    if (parsed != null && parsed.time > 0L) return parsed.time
+                } catch (_: Exception) {
+                }
             }
+            throw IllegalArgumentException("$recordLabel.isoTimestamp is invalid")
         }
 
-        val dateStr = if (obj.isNull("dateStr")) "" else obj.optString("dateStr", "")
-        val timeStr = if (obj.isNull("timeStr")) "" else obj.optString("timeStr", "")
+        val dateStr = requireOptionalString(obj, "dateStr")?.trim().orEmpty()
+        val timeStr = requireOptionalString(obj, "timeStr")?.trim().orEmpty()
         if (dateStr.isNotEmpty()) {
+            val fullStr = if (timeStr.isNotEmpty()) "$dateStr $timeStr" else dateStr
+            val pattern = if (timeStr.isNotEmpty()) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
             try {
-                val fullStr = if (timeStr.isNotEmpty()) "$dateStr $timeStr" else "$dateStr 12:00"
-                val pattern = if (timeStr.isNotEmpty()) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
-                val sdf = SimpleDateFormat(pattern, Locale.getDefault())
+                val sdf = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
                 val parsed = sdf.parse(fullStr)
-                if (parsed != null) return parsed.time
+                if (parsed != null && parsed.time > 0L) return parsed.time
             } catch (_: Exception) {
             }
+            throw IllegalArgumentException("$recordLabel.dateStr/timeStr is invalid")
         }
 
-        return System.currentTimeMillis()
+        throw IllegalArgumentException("$recordLabel is missing a valid timestamp")
     }
 
     companion object {

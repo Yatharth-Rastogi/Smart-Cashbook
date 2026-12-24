@@ -127,7 +127,31 @@ The test suite verifies:
 ./gradlew :app:assembleDebug
 ```
 
-> **Note on Signing Configuration:** This project's `app/build.gradle.kts` references `${rootDir}/debug.keystore` for `debugConfig` so automated cloud builds share a consistent debug SHA-1 with Google Sign-In. In a standalone local checkout without `debug.keystore`, either generate a local debug keystore at the root or switch `buildTypes.debug.signingConfig` to your local standard debug keystore in Android Studio.
+> **Fresh-Clone Debug Build Procedure:** `app/build.gradle.kts` references `${rootDir}/debug.keystore` for `debugConfig` so automated cloud builds share a consistent debug SHA-1 with Google Sign-In. On a fresh clone (where `debug.keystore` is intentionally excluded by `.gitignore`), generate a local throwaway debug keystore without modifying tracked Gradle files:
+>
+> ```bash
+> keytool -genkeypair -v \
+>   -keystore debug.keystore \
+>   -storepass android -keypass android \
+>   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+>   -dname "CN=Android Debug,O=Android,C=US"
+> ```
+>
+> Never commit `debug.keystore`, `*.jks`, or `*.keystore` files. If you want Google Sign-In to work with your own Firebase project, register this local keystore's SHA-1 and SHA-256 fingerprints in **Firebase Console → Project Settings → Your Apps**.
+
+### Legacy Database Conflict Recovery
+
+During upgrade from legacy single-database storage (`csc_manager_database`) to per-account scoped databases (`csc_manager_db_<scope>`), if **both** the legacy database and the active target database already exist:
+
+- Neither file is overwritten or deleted, and any legacy SQLite sidecars (`-wal`, `-shm`, `-journal`) remain preserved.
+- Migration is sealed so subsequent accounts never accidentally inherit legacy data.
+- Conflict details are persisted in global preferences and observable via `AppDatabase.getLegacyMigrationConflict(context)` (`legacy_db_migration_conflict`, `legacy_db_migration_conflict_target`, and `legacy_db_migration_conflict_timestamp`).
+
+Safe manual recovery steps:
+1. Export a JSON backup from the active account in **Settings → Offline Backup & Recovery** before touching any database files.
+2. Back up `databases/csc_manager_database` (plus any `-wal`, `-shm`, `-journal` files) and `databases/csc_manager_db_<scope>` from app storage to a secure offline copy.
+3. Inspect the legacy database offline (for example using DB Browser for SQLite) to confirm which user/account owns it.
+4. Only after confirming ownership, import the desired records deliberately into that exact account — never assign legacy data automatically to another account or overwrite an existing scoped database.
 
 ### Release Build
 

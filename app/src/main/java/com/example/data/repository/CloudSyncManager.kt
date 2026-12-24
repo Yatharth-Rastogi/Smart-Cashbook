@@ -281,6 +281,8 @@ class CloudSyncManager internal constructor(
 
     private val sessionLock = Any()
     private val sessionEpoch = AtomicLong(0L)
+    private var isSigningOut = false
+    private var lastMetadataEpoch: Long = -1L
 
     private val _currentUserUid = MutableStateFlow<String?>(null)
     val currentUserUid: StateFlow<String?> = _currentUserUid
@@ -334,9 +336,18 @@ class CloudSyncManager internal constructor(
                 if (uidChanged || forceMetadataRefresh) {
                     _lastSyncTime.value = null
                     _syncStatus.value = "Ready to Sync"
+                    lastMetadataEpoch = currentEpoch
                     metadataTarget = normalizedUid to currentEpoch
                 } else {
-                    metadataTarget = null
+                    if (lastMetadataEpoch != currentEpoch) {
+                        lastMetadataEpoch = currentEpoch
+                        metadataTarget = normalizedUid to currentEpoch
+                    } else {
+                        metadataTarget = null
+                    }
+                }
+                if (_currentUserEmail.value.isNullOrBlank() && !email.isNullOrBlank()) {
+                    _currentUserEmail.value = email
                 }
                 session = AccountSession(
                     uid = normalizedUid,
@@ -346,6 +357,7 @@ class CloudSyncManager internal constructor(
             } else {
                 _syncStatus.value = "Not logged in"
                 _lastSyncTime.value = null
+                lastMetadataEpoch = -1L
                 metadataTarget = null
                 session = null
             }
@@ -370,14 +382,36 @@ class CloudSyncManager internal constructor(
         if (gateway.isConfigured) gateway.currentUid() else _currentUserUid.value
 
     fun captureActiveSession(): AccountSession? {
+        val metadataTarget: Pair<String, Long>?
+        val session: AccountSession?
         synchronized(sessionLock) {
+            if (isSigningOut) return null
             val uid = currentAuthenticatedUid()?.takeIf { it.isNotBlank() } ?: return null
-            return AccountSession(
+            if (gateway.isConfigured && _currentUserUid.value == null) {
+                // Hydrate live authenticated UID so a delayed initial auth-state callback
+                // for the same account does not bump sessionEpoch during an in-flight sync.
+                _currentUserUid.value = uid
+                _currentUserEmail.value = gateway.currentEmail()
+                _isLoggedIn.value = true
+                _syncStatus.value = "Ready to Sync"
+            }
+            val currentEpoch = sessionEpoch.get()
+            metadataTarget = if (gateway.isConfigured && lastMetadataEpoch != currentEpoch) {
+                lastMetadataEpoch = currentEpoch
+                uid to currentEpoch
+            } else {
+                null
+            }
+            session = AccountSession(
                 uid = uid,
                 scopeKey = SecurityUtils.scopeIdForUser(uid),
-                epoch = sessionEpoch.get()
+                epoch = currentEpoch
             )
         }
+        if (metadataTarget != null) {
+            loadLastSyncMetadata(metadataTarget.first, metadataTarget.second)
+        }
+        return session
     }
 
     fun isSessionActive(session: AccountSession): Boolean =
@@ -426,7 +460,9 @@ class CloudSyncManager internal constructor(
     suspend fun signOut() {
         // Bump epoch before clearing credentials so any in-flight sync work stops immediately.
         synchronized(sessionLock) {
+            isSigningOut = true
             sessionEpoch.incrementAndGet()
+            lastMetadataEpoch = -1L
             _currentUserUid.value = null
             _currentUserEmail.value = null
             _isLoggedIn.value = false
@@ -437,7 +473,9 @@ class CloudSyncManager internal constructor(
             gateway.signOut()
         } finally {
             synchronized(sessionLock) {
+                isSigningOut = false
                 sessionEpoch.incrementAndGet()
+                lastMetadataEpoch = -1L
                 _currentUserUid.value = null
                 _currentUserEmail.value = null
                 _isLoggedIn.value = false

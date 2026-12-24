@@ -48,6 +48,7 @@ import java.io.File
 private class FakeCloudSyncGateway : CloudSyncGateway {
     override var isConfigured: Boolean = true
     var isOnline: Boolean = true
+    var delayInitialAuthCallback: Boolean = false
     var activeUid: String? = null
     var activeEmail: String? = null
     var authChangedListener: ((String?, String?) -> Unit)? = null
@@ -71,7 +72,9 @@ private class FakeCloudSyncGateway : CloudSyncGateway {
         onConfigError: (String) -> Unit
     ) {
         authChangedListener = onAuthChanged
-        onAuthChanged(activeUid, activeEmail)
+        if (!delayInitialAuthCallback) {
+            onAuthChanged(activeUid, activeEmail)
+        }
     }
 
     override fun fetchLastUpdated(
@@ -432,8 +435,10 @@ class CashBookDataSafetyTest {
     fun `legacy migration never overwrites existing target db and preserves legacy db`() {
         val dir = tempFolder.newFolder("db_conflict")
         val legacy = File(dir, "csc_manager_database")
+        val legacyWal = File(legacy.path + "-wal")
         val target = File(dir, "csc_manager_db_guest")
         legacy.writeText("legacy-important-data")
+        legacyWal.writeText("legacy-wal-data")
         target.writeText("existing-target-data")
 
         val prefs = app.getSharedPreferences("test_mig_conflict", Context.MODE_PRIVATE)
@@ -443,8 +448,16 @@ class CashBookDataSafetyTest {
         assertEquals(LegacyMigrationOutcome.TARGET_EXISTS_PRESERVED, outcome)
         assertTrue(prefs.getBoolean("legacy_db_migrated", false))
         assertTrue(prefs.getBoolean("legacy_db_migration_conflict", false))
+
+        val conflictInfo = AppDatabase.getLegacyMigrationConflict(prefs)
+        assertTrue(conflictInfo.hasConflict)
+        assertEquals("csc_manager_database", conflictInfo.legacyDbName)
+        assertEquals("csc_manager_db_guest", conflictInfo.targetDbName)
+        assertNotNull(conflictInfo.detectedAtMillis)
+
         assertEquals("existing-target-data", target.readText())
         assertEquals("legacy-important-data", legacy.readText())
+        assertEquals("legacy-wal-data", legacyWal.readText())
     }
 
     @Test
@@ -698,5 +711,98 @@ class CashBookDataSafetyTest {
         assertEquals("Guest Owner", vm.userDisplayName.value)
         assertEquals(listOf("Guest Folder"), guestDb.subLedgerDao().getAllSubLedgersList().map { it.name })
         assertEquals(1, guestDb.transactionDao().getAllTransactionsList().size)
+    }
+
+    @Test
+    fun `delayed initial auth listener for same account allows in-flight backup and restore`() = runBlocking {
+        val gateway = FakeCloudSyncGateway().apply {
+            delayInitialAuthCallback = true
+            activeUid = "uid_delayed_same"
+            activeEmail = "delayed@example.com"
+        }
+        val manager = CloudSyncManager(gateway)
+        assertFalse("Auth callback has not fired yet", manager.isLoggedIn.value)
+
+        // Firebase auth is already available; capture session before delayed listener fires
+        val session = manager.captureActiveSession()
+        assertNotNull(session)
+        assertEquals("uid_delayed_same", session!!.uid)
+        assertTrue(manager.isLoggedIn.value)
+
+        val uploadStarted = CompletableDeferred<Unit>()
+        val releaseUpload = CompletableDeferred<Unit>()
+        gateway.uploadHandler = { _, _, _, _ ->
+            uploadStarted.complete(Unit)
+            releaseUpload.await()
+        }
+
+        val backupDeferred = async {
+            manager.backupToCloud("""{"version":4}""", expectedUid = session.uid, expectedEpoch = session.epoch)
+        }
+        uploadStarted.await()
+        // Delayed listener finally fires for the SAME authenticated account
+        gateway.emitAuth("uid_delayed_same", "delayed@example.com")
+        releaseUpload.complete(Unit)
+
+        val backupResult = backupDeferred.await()
+        assertTrue("Same-account delayed listener must not fail backup", backupResult.isSuccess)
+        assertEquals(1, gateway.uploadedPayloads.size)
+
+        // Repeat for restore with delayed listener firing mid-download for the SAME account
+        val gateway2 = FakeCloudSyncGateway().apply {
+            delayInitialAuthCallback = true
+            activeUid = "uid_delayed_same"
+            activeEmail = "delayed@example.com"
+        }
+        val manager2 = CloudSyncManager(gateway2)
+        val session2 = manager2.captureActiveSession()!!
+        val downloadStarted = CompletableDeferred<Unit>()
+        val releaseDownload = CompletableDeferred<Unit>()
+        gateway2.downloadHandler = {
+            downloadStarted.complete(Unit)
+            releaseDownload.await()
+            CloudDownloadOutcome.Success("""{"version":4,"transactions":[]}""")
+        }
+
+        val restoreDeferred = async {
+            manager2.restoreFromCloud(expectedUid = session2.uid, expectedEpoch = session2.epoch)
+        }
+        downloadStarted.await()
+        gateway2.emitAuth("uid_delayed_same", "delayed@example.com")
+        releaseDownload.complete(Unit)
+
+        val restoreResult = restoreDeferred.await()
+        assertTrue("Same-account delayed listener must not fail restore", restoreResult.isSuccess)
+    }
+
+    @Test
+    fun `delayed initial auth listener for different account rejects cross-account backup and restore`() = runBlocking {
+        val gateway = FakeCloudSyncGateway().apply {
+            delayInitialAuthCallback = true
+            activeUid = "uid_alpha_delayed"
+            activeEmail = "alpha@example.com"
+        }
+        val manager = CloudSyncManager(gateway)
+        val sessionA = manager.captureActiveSession()!!
+
+        val uploadStarted = CompletableDeferred<Unit>()
+        val releaseUpload = CompletableDeferred<Unit>()
+        gateway.uploadHandler = { _, _, _, _ ->
+            uploadStarted.complete(Unit)
+            releaseUpload.await()
+        }
+
+        val backupDeferred = async {
+            manager.backupToCloud("""{"version":4}""", expectedUid = sessionA.uid, expectedEpoch = sessionA.epoch)
+        }
+        uploadStarted.await()
+        // Delayed listener delivers a DIFFERENT account while backup is in flight
+        gateway.emitAuth("uid_beta_delayed", "beta@example.com")
+        releaseUpload.complete(Unit)
+
+        val backupResult = backupDeferred.await()
+        assertTrue(backupResult.isFailure)
+        assertTrue(backupResult.exceptionOrNull() is StaleAccountSessionException)
+        assertNull("Stale Account A completion must not update Account B lastSyncTime", manager.lastSyncTime.value)
     }
 }

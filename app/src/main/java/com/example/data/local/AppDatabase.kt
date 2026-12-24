@@ -22,6 +22,13 @@ enum class LegacyMigrationOutcome {
     FAILED
 }
 
+data class LegacyDbConflictInfo(
+    val hasConflict: Boolean,
+    val legacyDbName: String = "csc_manager_database",
+    val targetDbName: String? = null,
+    val detectedAtMillis: Long? = null
+)
+
 @Database(
     entities = [ServiceTemplate::class, Transaction::class, Expense::class, ExpenseTemplate::class, SubLedger::class],
     version = 6,
@@ -37,10 +44,29 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         private const val TAG = "AppDatabase"
         private const val LEGACY_DB_NAME = "csc_manager_database"
-        private const val KEY_LEGACY_DB_MIGRATED = "legacy_db_migrated"
-        private const val KEY_LEGACY_DB_CONFLICT = "legacy_db_migration_conflict"
+        internal const val KEY_LEGACY_DB_MIGRATED = "legacy_db_migrated"
+        internal const val KEY_LEGACY_DB_CONFLICT = "legacy_db_migration_conflict"
+        internal const val KEY_LEGACY_DB_CONFLICT_TARGET = "legacy_db_migration_conflict_target"
+        internal const val KEY_LEGACY_DB_CONFLICT_TIMESTAMP = "legacy_db_migration_conflict_timestamp"
         private val SQLITE_SIDECAR_SUFFIXES = listOf("-wal", "-shm", "-journal")
         private val instances = mutableMapOf<String, AppDatabase>()
+
+        fun getLegacyMigrationConflict(context: Context): LegacyDbConflictInfo =
+            getLegacyMigrationConflict(SecurityUtils.getGlobalPrefs(context.applicationContext))
+
+        internal fun getLegacyMigrationConflict(prefs: SharedPreferences): LegacyDbConflictInfo {
+            val hasConflict = prefs.getBoolean(KEY_LEGACY_DB_CONFLICT, false)
+            if (!hasConflict) {
+                return LegacyDbConflictInfo(hasConflict = false, legacyDbName = LEGACY_DB_NAME)
+            }
+            val detected = prefs.getLong(KEY_LEGACY_DB_CONFLICT_TIMESTAMP, 0L).takeIf { it > 0L }
+            return LegacyDbConflictInfo(
+                hasConflict = true,
+                legacyDbName = LEGACY_DB_NAME,
+                targetDbName = prefs.getString(KEY_LEGACY_DB_CONFLICT_TARGET, null),
+                detectedAtMillis = detected
+            )
+        }
 
         fun getDatabase(context: Context, scopeKey: String = "guest"): AppDatabase {
             val safeScope = SecurityUtils.sanitizeFileName(scopeKey)
@@ -118,11 +144,13 @@ abstract class AppDatabase : RoomDatabase() {
                 return LegacyMigrationOutcome.FAILED
             }
 
-            // Never overwrite an existing target database; keep legacy DB intact and seal migration
-            // so future accounts cannot accidentally inherit it.
+            // Never overwrite an existing target database; keep both legacy DB and sidecars intact,
+            // record conflict metadata for recovery, and seal migration so future accounts never inherit it.
             if (targetDbFile.exists()) {
                 prefs.edit()
                     .putBoolean(KEY_LEGACY_DB_CONFLICT, true)
+                    .putString(KEY_LEGACY_DB_CONFLICT_TARGET, targetDbFile.name)
+                    .putLong(KEY_LEGACY_DB_CONFLICT_TIMESTAMP, System.currentTimeMillis())
                     .putBoolean(KEY_LEGACY_DB_MIGRATED, true)
                     .commit()
                 return LegacyMigrationOutcome.TARGET_EXISTS_PRESERVED
